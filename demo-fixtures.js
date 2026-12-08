@@ -1,66 +1,85 @@
-/* Fictional schema 3 board; loaded locally, never from a data repository. */
+/* Fictional schema 3 board. Dates move with the demo so its examples stay useful. */
 (function () {
   'use strict';
   window.TasksDemoFixtures = function () {
-    var ts = Date.now(), day = 86400000;
+    const now = Date.now();
+    const hoursAgo = n => now - n * 3600000;
     function dateAfter(days) {
-      var d = new Date(ts); d.setDate(d.getDate() + days);
-      return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+      const d = new Date(now);
+      d.setDate(d.getDate() + days);
+      return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'),
+        String(d.getDate()).padStart(2, '0')].join('-');
     }
-    var rows = [
-      ['today', 'Acme Labs', 'Sketch the moon garden', 'me', '', 2],
-      ['today', 'Northwind', 'Send the paper kite plan', 'chase', 'Dana', 2],
-      ['today', 'Juniper Co', 'Review the cloud lantern sample', 'waiting', 'Priya', 6],
-      ['today', 'Studio', 'Pack the cardboard telescope', 'me', '', 2],
-      ['next', 'Acme Labs', 'Check the marshmallow bridge draft', 'chase', 'Sam', 12],
-      ['next', 'Northwind', 'Collect tiny orchard sketches', 'waiting', 'Dana', 6],
-      ['next', 'Juniper Co', 'Share the pretend launch checklist', 'me', '', 2],
-      ['next', 'Studio', 'Ask about ribbon samples', 'chase', 'Priya', 6],
-      ['event', 'Acme Labs', 'Assemble the comet model', 'me', '', 2, 'Sample arrives'],
-      ['event', 'Northwind', 'Book the imaginary observatory', 'waiting', 'Sam', 12, 'Sample arrives'],
-      ['event', 'Juniper Co', 'Print storybook invitations', 'me', '', 2, 'Design approved'],
-      ['event', 'Studio', 'Fold the paper stage', 'chase', 'Dana', 6, 'Venue booked'],
-      ['later', 'Studio', 'Build a pocket paper city', 'me', '', 2],
-      ['later', 'Acme Labs', 'Try an origami solar system', 'me', '', 2],
-      ['later', 'Northwind', 'Review the pretend winter display', 'waiting', 'Dana', 12],
-      ['date', 'Juniper Co', 'Revisit the paper meadow layout', 'me', '', 2, -2],
-      ['date', 'Studio', 'Prepare the miniature balloon parade', 'me', '', 2, 7],
-      ['date', 'Acme Labs', 'Frame the imaginary constellation', 'chase', 'Sam', 2, 3],
-      ['date', 'Northwind', 'Arrange the toy lighthouse display', 'me', '', 2, 30],
-      ['later', 'Studio', 'Imagine a library for toy robots', 'me', '', 2],
-      ['later', 'Juniper Co', 'Design a floating teacup poster', 'me', '', 2],
-      ['today', 'Acme Labs', 'File fictional rehearsal notes', 'me', '', 2],
-      ['next', 'Northwind', 'Send the practice thank-you card', 'me', '', 2],
-      ['today', 'Studio', 'Sort the paper stars', 'me', '', 2],
-      ['later', 'Juniper Co', 'Finish the imaginary map', 'me', '', 2]
-    ];
-    var weekday = (new Date(ts).getDay() + 6) % 7;
-    var tasks = rows.map(function (row, i) {
-      var when = { kind: row[0] }, who = { kind: row[3] };
-      if (row[4]) who.name = row[4];
-      if (when.kind === 'event') when.event = row[6];
-      if (when.kind === 'date') when.date = dateAfter(row[6]);
-      var t = {
-        id: 5000 + i, label: String(5000 + i), room: row[1],
-        text: row[2], title: row[2], titleAuto: true, detail: row[2],
-        who: who, when: when, kind: i === 19 || i === 20 ? 'idea' : 'task',
-        whoSince: ts - row[5] * day, note: '', tags: [], done: false,
-        deleted: false, source: 'app', createdAt: ts - 14 * day,
-        updatedAt: ts - day, deviceId: 'demo-fixture'
+
+    // Keep collection metadata on the record to exercise the boundary between
+    // what the importer needs to reconcile a promise and what the reader sees.
+    const tasks = [];
+    function add(room, ageHours, action, fields = {}) {
+      const id = 5000 + tasks.length;
+      const createdAt = hoursAgo(ageHours);
+      const task = {
+        id, label: String(id), room, text: action, title: action, titleAuto: true,
+        detail: action, action, ownerName: 'You', who: {kind: 'me'}, when: {kind: 'next'},
+        kind: 'task', whoSince: createdAt, note: '', tags: [], done: false, deleted: false,
+        source: 'cli', createdAt, updatedAt: createdAt, deviceId: 'demo-fixture', ...fields
       };
-      if (i >= 21) {
-        var completed = new Date(ts);
-        completed.setDate(completed.getDate() - Math.min(i - 21, weekday));
-        t.done = true; t.doneAt = completed.getTime();
-      }
-      if (i === 0) {
-        t.addedBy = 'Calls bot'; t.source = 'cli'; t.sourceLabel = 'call notes';
-        t.sourceQuote = '…let\'s get the moon garden sketched before Friday…';
-        t.tags = ['call notes']; t.note = 'Use the fictional blue fern palette.';
-        t.detail = 'Draw three paper paths around the imaginary blue fern beds.';
-      }
-      return t;
+      tasks.push(task);
+      return task;
+    }
+
+    add('Alder pilot', 6, 'Send the Alder pilot brief', {
+      recipient: 'Partnerships team',
+      requirements: 'Include the pilot budget, launch date and who will support the first ten customers.',
+      when: {kind: 'today'}, dueDate: dateAfter(0),
+      addedBy: 'Calls bot', sourceLabel: 'Call notes',
+      sourceQuote: 'I can get that one-pager over to partnerships today.'
     });
-    return { schema: 3, tasks: tasks, updatedAt: ts - day };
+    add('Studio operations', 84, 'Approve the workshop budget', {
+      requirements: 'Check venue hire and travel against the £4,000 cap.',
+      recipient: 'Finance'
+    });
+    add('Birch retail', 57, 'Ask Mira to confirm the order volume', {
+      who: {kind: 'chase', name: 'Mira'}, recipient: 'Mira Chen',
+      requirements: 'Get a unit count for each of the three stores so the printer can quote.'
+    });
+    add('Field trials', 18, 'Send the trial results', {
+      recipient: 'Product leads', dueDate: dateAfter(1),
+      requirements: 'Compare activation with last month and recommend whether to extend the trial.'
+    });
+    add('Partner materials', 3, 'Check the pricing page', {
+      requirements: 'Verify the annual discount before the page goes live. https://example.com/'
+    });
+
+    // An older import has no structured action, recipient or owner name.
+    const legacy = add('Demo planning', 10, 'Send Jo the revised demo agenda');
+    delete legacy.action;
+    delete legacy.ownerName;
+    legacy.title = 'Send Jo the revised demo';
+    legacy.note = 'Leave ten minutes for questions.';
+    legacy.sourceQuote = 'The walkthrough ran long last time.';
+
+    add('Contracts', 98, 'Return the signed supplier agreement', {
+      ownerName: 'Elena Park', who: {kind: 'waiting', name: 'Elena Park'}, recipient: 'Legal'
+    });
+    add('Alder pilot', 72, 'Invite the pilot customers', {
+      when: {kind: 'event', event: 'Legal approves the consent form'},
+      requirements: 'Include the sign-up link and the date of the first feedback call.'
+    });
+    add('Planning', 65, 'Review the renewal forecast', {
+      when: {kind: 'date', date: dateAfter(4)}, requirements: 'Flag accounts that need a call before renewal.'
+    });
+    add('Customer research', 120, 'Try a monthly customer roundtable', {
+      kind: 'idea', when: {kind: 'later'}
+    });
+    add('Launch', 28, 'Share the launch checklist', {
+      recipient: 'Support team', done: true, doneAt: hoursAgo(1), updatedAt: hoursAgo(1)
+    });
+    add('Studio operations', 90, 'Book a second workshop room', {
+      deleted: true, obsolete: true, done: false, obsoleteAt: hoursAgo(5), updatedAt: hoursAgo(5)
+    });
+    add('Planning', 36, 'Reserve the conference line', {
+      deleted: true, deletedAt: hoursAgo(2), updatedAt: hoursAgo(2)
+    });
+    return {schema: 3, tasks, updatedAt: Math.max(...tasks.map(t => t.updatedAt))};
   };
 })();

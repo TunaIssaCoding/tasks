@@ -11,28 +11,39 @@ Settings → Security adds/removes passkeys and changes the password after check
 
 Settings lists Security, then Connection, then the collapsed token fallback. Removing a passkey requires two clicks within five seconds; the second click applies the security change immediately.
 
-Lock gives sync at most 1.5 seconds, cancels stale requests, encrypts the task document with its merge baseline and pending Undo state, then removes plaintext caches and task UI. Offline edits return after the next unlock and merge through the SHA-aware Contents API sync. If encrypted storage fails while edits need preservation, Lock is refused and the board stays unlocked; do not leave a shared device until Lock succeeds. Legacy caches are encrypted before the login flow starts.
+Lock gives sync at most 1.5 seconds, cancels stale requests, encrypts the task document with its merge baseline and pending decisions, then removes plaintext caches and task UI. Offline edits return after the next unlock and merge through the SHA-aware Contents API sync. If encrypted storage fails while edits need preservation, Lock is refused and the board stays unlocked; do not leave a shared device until Lock succeeds. Legacy caches are encrypted before the login flow starts.
 
-## Board controls and demo
+## Working from the board
 
-Tabs are **Tasks** (the default), **Ideas**, and **Done this week**. Add always creates a task for **Me / Today**; `Room: task` prefixes set its room. Filter tasks by Everyone, My move, Chasing, Waiting, Stale, or a room. Tasks group into Today, Next, After an event, Later, and On a date. Arrived dates appear in Today without changing stored data. Future dates and After an event start collapsed; an event shared by several tasks is a group, and a one-task event is a plain row tagged “after: …”. Collapse state is remembered locally and protected with the offline cache on Lock.
+Open [Tasks](https://tunaissacoding.github.io/tasks/) or try the [fictional demo](https://tunaissacoding.github.io/tasks/#demo). The [design rationale](DESIGN.md) explains the research and tradeoffs.
 
-Click a row to open its autosaving editor, or use the bottom sheet on screens up to 640px wide. Edit who moves next, when, room, title, and note; names, events, and rooms have suggestions. Escape closes the editor without undoing saved changes. Chasing/waiting pills show age, amber from five days and red from ten. Schema 3 uses `whoSince`, changed only when who changes; schema 2 uses `updatedAt`. Grey IDs copy `#id`.
+- **My move** shows work you can act on. Genuine deadlines that are due or late come first. Open a task for its full instructions, working links, owner and intended recipient. If you need to chase someone, the action names them and the brief distinguishes their ownership of the deliverable.
+- **Open 48h+** is a persistent reminder on the board. The browser tab counts these items. The clock starts at first logging and survives edits. If only a date is available, two local calendar days are used. The board updates at the boundary and checks again on return. It sends no push alerts.
+- Long queues show three stale items at a time initially, with new arrivals at the threshold first after explicit deadlines. Switch to oldest first or expand the list. Large queues separate follow-ups so older promises cannot bury fresh work.
+- **Waiting** holds other people's work. A dated partner check returns to My move on that day. **Later** holds scheduled work, triggers, deferred tasks and ideas. A wake date never becomes an invented deadline.
+- Check a circle to complete a task. Open its brief to mark an unnecessary promise obsolete or delete a mistaken capture. Each decision offers Undo. **History** keeps the outcomes separate and lets you restore a task, including deleted entries under Show deleted tasks. Deletion is a sync tombstone, not erasure from repository history.
+- **+** captures a new task. Existing tasks are read-only apart from lifecycle actions. Search spans all lists and uses the displayed information. Deleted records stay hidden until explicitly shown. Use / for search, J and K to move, Enter to open and Escape to close.
 
-Drag a task onto a When header or named event group to move it. Date/event headers without a specific destination open the editor for a date/name. Ideas have **Make it a task**, which moves them to Later. Done this week starts Monday in local time; unticking restores the task. Delete is immediate with a six-second Undo.
+The demo runs locally in a separate storage namespace. Reset it from the board menu. The menu also contains sync status, settings and, on the private board, Lock.
 
-The top-right menu contains View, Settings and Help. Outside inputs, editors and the lock/setup screens: `j`/`k` move the visible-row highlight, Enter expands a task, `/` focuses search, `?` toggles Help, and Escape closes panels. The browser context menu is not intercepted.
+## Collection and sync
 
-Open `./#demo` for 25 fictional schema 3 tasks without unlocking or providing a token. Edits persist under `tasks-demo:v3:` localStorage keys, never in the real board caches or vault. Demo boot skips authentication, IndexedDB, service-worker registration and data requests; sync reports “Demo · not synced”. The menu includes Reset demo with Undo. Lock and Leave demo return to `./`.
+The existing private schema stays intact. Collectors can provide the following optional fields.
 
-Schema 2 edits retain legacy fields and unknown task/document values; schema 3 writes use the new fields and no sections. Task LWW and native ID collision remapping at IDs >= 5000 are unchanged. A clean session adopts a remotely migrated document. If migration occurs while local edits are pending, sync preserves those edits and reports a schema conflict instead of migrating or discarding them; reconcile pending edits before proceeding with migration.
+| Field | Meaning |
+|---|---|
+| action | A short verb-led deliverable |
+| requirements | Necessary contents, constraints and working links |
+| recipient | Confirmed person or team receiving the result |
+| ownerName | Executor, interpreted alongside the existing who field |
+| dueDate | Explicit delivery deadline as YYYY-MM-DD |
+| loggedAt | First logging time in epoch milliseconds |
 
-**No Inbox (26 Nov 2026).** Bots add tasks directly with `tasks add`, and the app no longer reads or writes `inbox.json`. A bot-added task can carry `addedBy`, `sourceLabel` and `sourceQuote`; the task editor shows them as a provenance line (“Added by Calls bot · date · call notes”, then the quote). Tasks accepted from the old Inbox keep `acceptedFrom` and show “Accepted from the old Inbox”.
+The collector retains evidence privately. Structured tasks display the brief directly. Older records use a conservative text cleanup that can leave ambiguous context. Unknown recipients stay blank. Collectors should preserve decisions, skip deleted or obsolete tasks and refresh the brief when the underlying promise changes. Obsolete records carry deleted and obsolete flags, with done false.
 
-If a device edited offline while the board was still schema 2 and the board has since moved to schema 3, those edits are converted with the migration's rules (who/when/kind, `whenManual` from hand-move flags, trigger names kept as `trigger:` tags) and merge by `updatedAt` as usual.
+Sync merges independent collector changes and lifecycle decisions against the acknowledged version. Competing changes use the existing timestamp and device tie-break. The app preserves unrecognized fields, handles simultaneous numeric ID allocation, and can carry offline schema 2 decisions into a remotely upgraded schema 3 board.
 
-
-Listen remains parked. [REPORT.md](REPORT.md) describes the Phase 3.1 Inbox release, which has since been removed.
+An unchanged GitHub file skips another decode, cache write and list rebuild. The local cache stores identical baseline rows once and keeps separate copies for pending changes. Older full baselines still load. Lock encrypts the pending session and clears the visible board. [REPORT.md](REPORT.md) describes a historical release.
 
 ## Generate a vault locally
 
@@ -51,4 +62,11 @@ The token input is a raw single line. For `KEY=value` input, also set `TOKEN_KEY
 node --test --test-timeout=15000 tests/*.test.mjs
 ```
 
-Tests use synthetic inputs and mocked GitHub; no installs or real API calls. See [REPORT.md](REPORT.md) for implementation details, real test results, browser smoke coverage, and verification limits.
+The Node tests need no dependencies. For browser checks, serve this directory locally, install Playwright with Chromium and WebKit, and set BASE_URL to the site root including the trailing slash. Tests use fictional records and mock private API calls.
+
+```sh
+node tests/board.browser.mjs
+node tests/backlog.browser.mjs
+node tests/session.browser.mjs
+node tests/offline.browser.mjs
+```

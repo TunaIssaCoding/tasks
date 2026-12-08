@@ -18,7 +18,6 @@
     { id: 'longterm', name: 'Long-term' },
     { id: 'ideas', name: 'Ideas' }
   ];
-
   if (!Element.prototype.matches) {
     Element.prototype.matches = Element.prototype.webkitMatchesSelector;
   }
@@ -57,23 +56,6 @@
       }[c];
     });
   }
-  function todayIso() {
-    var d = new Date();
-    return d.getFullYear() + '-' +
-      ('0' + (d.getMonth() + 1)).slice(-2) + '-' +
-      ('0' + d.getDate()).slice(-2);
-  }
-  function parseDate(value) {
-    var s = String(value).trim();
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-    if (!m) return null;
-    var year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
-    var d = new Date(0);
-    d.setUTCFullYear(year, month - 1, day);
-    d.setUTCHours(0, 0, 0, 0);
-    return d.getUTCFullYear() === year &&
-      d.getUTCMonth() === month - 1 && d.getUTCDate() === day ? s : null;
-  }
   function shortTitle(value) {
     var s = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
     if (s.length <= 70) return s;
@@ -103,81 +85,6 @@
   }
   function taskKind(t) {
     return t.kind === 'task' || t.kind === 'idea' ? t.kind : t.section === 'ideas' ? 'idea' : 'task';
-  }
-  function taskView(t) {
-    var view = {};
-    Object.keys(t).forEach(function (key) { view[key] = t[key]; });
-    view.who = taskWho(t);
-    view.when = taskWhen(t);
-    view.kind = taskKind(t);
-    view.whoSince = doc.schema === 3 ? (t.whoSince || 0) : (t.updatedAt || 0);
-    return view;
-  }
-  /* Added date: prefer open.md `logged` (YYYY-MM-DD, local midnight), else createdAt. 0 means undated. */
-  function addedAt(t) {
-    var logged = t.logged && String(t.logged).slice(0, 10);
-    if (logged && /^\d{4}-\d{2}-\d{2}$/.test(logged)) {
-      var parts = logged.split('-');
-      var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-      if (!isNaN(d.getTime())) return d.getTime();
-    }
-    var ts = Number(t.createdAt) || Date.parse(t.createdAt);
-    return ts || 0;
-  }
-  function addedAgeDays(t) {
-    var at = addedAt(t);
-    if (!at) return null;
-    return Math.max(0, Math.floor((now() - at) / 86400000));
-  }
-  function isOwnTask(t) {
-    return taskWho(t).kind === 'me';
-  }
-  /* Stale = any open task (own, chasing, or waiting) added more than 3 days ago. */
-  function isStaleTask(t) {
-    if (t.done || t.deleted) return false;
-    var age = addedAgeDays(t);
-    return age !== null && age > 3;
-  }
-  function sortByAdded(tasks) {
-    return tasks.sort(function (a, b) {
-      var ax = addedAt(a), bx = addedAt(b);
-      if (!ax && !bx) return (b.id - a.id);
-      if (!ax) return 1;
-      if (!bx) return -1;
-      return (bx - ax) || (b.id - a.id);
-    });
-  }
-  function whoToOwner(who) {
-    var name = String(who.name || '').trim();
-    return (who.kind === 'chase' || who.kind === 'waiting') && name ? who.kind + ':' + name : 'you';
-  }
-  /* Keep the CLI's schema-2 write semantics, including its trigger-section case. */
-  function applyWhenSchema2(t, when) {
-    var kind = when.kind;
-    if (kind === 'today' || kind === 'next' || kind === 'later') {
-      if (kind !== 'later' || t.section !== 'ideas') {
-        t.section = kind === 'today' ? 'today' : kind === 'next' ? 'followups' : 'longterm';
-        t.sectionManual = true;
-      }
-      t.hidden = false;
-      delete t.hideUntil;
-      delete t.hideUntilDate;
-    } else if (kind === 'date') {
-      t.hidden = true;
-      t.hideUntil = when.date;
-      t.hideUntilDate = when.date;
-    } else if (kind === 'event') {
-      var event = when.event || 'Trigger not named';
-      if (t.section === 'triggers') {
-        if (event !== 'Trigger not named') t.trigger = event;
-        else delete t.trigger;
-        t.triggerManual = true;
-      } else {
-        t.hidden = true;
-        t.hideUntil = event;
-        delete t.hideUntilDate;
-      }
-    }
   }
   function b64decode(value) {
     return decodeURIComponent(escape(atob(value.replace(/\s/g, ''))));
@@ -214,21 +121,7 @@
     return value;
   }
 
-  function emptyInbox() { return { schema: 1, proposals: [], updatedAt: 0 }; }
-  function validateInbox(value) {
-    if (!value || value.schema !== 1 || !Array.isArray(value.proposals)) throw new Error('Invalid inbox.json schema');
-    var ids = Object.create(null);
-    value.proposals.forEach(function (p) {
-      if (!p || typeof p.id !== 'string' || !p.id || ids[p.id]) throw new Error('Invalid or duplicate proposal ID');
-      ids[p.id] = true;
-    });
-    return value;
-  }
-  function freshInboxMeta() {
-    return { sha: null, base: emptyInbox(), dirty: false, undos: {}, removed: {} };
-  }
   function equalValue(a, b) { return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b)); }
-  /* Remote owns membership and every field except a locally changed decision. */
 
   /*
    * Canonical comparison ignores local-only bookkeeping and document
@@ -257,7 +150,7 @@
   }
   function clean(value) {
     var result = clone(value);
-    result.tasks = value.tasks.map(publicTask);
+    result.tasks = result.tasks.map(publicTask);
     if (value.schema === 3) {
       delete result.sections;
       result.tasks.forEach(function (t) {
@@ -293,23 +186,20 @@
   if (!cfg.deviceId) cfg.deviceId = deviceId();
   var doc = emptyDoc();
   var meta = freshMeta();
-  var inbox = emptyInbox(), inboxMeta = freshInboxMeta();
+  // Preserve legacy offline inbox data without processing it or syncing it.
+  var legacy = {};
   var ui = freshUi();
   var syncing = false, again = false, pollTimer = 0, debounce = 0;
   var storageError = '';
   var active = false, closing = false, generation = 0;
   var controller = null, syncPromise = null, lockPromise = null;
   var prepared = null, pendingModule = null, cacheUnavailable = false;
-  var editor = null, focusId = null, relativeTimer = 0;
-
+  var board = null, relativeTimer = 0;
   function freshMeta() {
     return { sha: null, dirty: false, lastSync: 0, base: emptyDoc() };
   }
   function freshUi() {
-    return {
-      query: '', ownerFilter: 'all', roomFilter: '', tab: 'tasks', datesCollapsed: true, eventsCollapsed: true,
-      collapsedTriggers: {}, open: {}, status: 'idle', msg: ''
-    };
+    return { status: 'idle', msg: '' };
   }
   function cacheModule() {
     if (!pendingModule) pendingModule = import('./auth/pending.js');
@@ -325,25 +215,6 @@
   function assertCurrent(epoch) {
     if (!isCurrent(epoch)) throw new Error('Task session ended');
   }
-  function persistUi() {
-    if (!active || closing) return;
-    try {
-      save(UI_KEY, {
-        query: ui.query,
-        roomFilter: ui.roomFilter,
-        tab: ui.tab,
-        datesCollapsed: ui.datesCollapsed,
-        eventsCollapsed: ui.eventsCollapsed,
-        ownerFilter: ui.ownerFilter,
-        collapsedTriggers: ui.collapsedTriggers
-      });
-    } catch (e) {}
-    persist();
-  }
-  function collapseState() {
-    return { datesCollapsed: ui.datesCollapsed, eventsCollapsed: ui.eventsCollapsed, collapsedTriggers: ui.collapsedTriggers };
-  }
-
   function pending() {
     var base = taskMap(meta.base);
     return doc.tasks.filter(function (t) {
@@ -353,18 +224,20 @@
   function updateDirty() {
     meta.dirty = !sameDoc(doc, meta.base);
   }
-  function persist() {
+  function persist(changed) {
     if (!active) return false;
-    updateDirty();
+    if (changed) {
+      // touch() advances this record's version, even for Undo. The edit is
+      // necessarily dirty, so avoid canonicalizing the entire board on a tap.
+      meta.dirty = true;
+      detachBaselineRow(changed.id);
+    } else updateDirty();
     try {
       /*
        * Document and acknowledgement baseline are one localStorage write.
        * A crash cannot leave a new edit paired with an old "clean" flag.
        */
-      save(DOC_KEY, {
-        repo: cfg.repo, path: cfg.path, branch: cfg.branch, doc: doc, meta: meta,
-        inbox: inbox, inboxMeta: inboxMeta, view: collapseState()
-      });
+      save(DOC_KEY, cachedSession());
       storageError = '';
       return true;
     } catch (e) {
@@ -418,8 +291,54 @@
   function toSchema3(value) {
     return { schema: 3, tasks: value.tasks.map(toSchema3Task), updatedAt: value.updatedAt || 0 };
   }
-  function merge(local, remote) {
-    if (local.schema !== 3 && remote.schema === 3) local = toSchema3(local);
+  // Treat a resolution and its timestamps as one decision. An independent
+  // collector edit must survive a completion, and vice versa. Competing changes
+  // to the same group still use the existing timestamp/device ordering.
+  function details(t) {
+    var fields = publicTask(t);
+    applyFlags(fields, {});
+    delete fields.updatedAt;
+    delete fields.deviceId;
+    return fields;
+  }
+  function decision(t) {
+    // Missing and false are the same decision, even when the collector fills
+    // in defaults. Compare normalized flags but copy the original storage shape.
+    return [!!t.done, t.doneAt || null, !!t.deleted,
+      !!t.obsolete || t.status === 'obsolete', t.obsoleteAt || null];
+  }
+  function chooseGroup(local, remote, base, winner, select) {
+    var before = select(base);
+    if (equalValue(select(local), before)) return remote;
+    if (equalValue(select(remote), before)) return local;
+    return winner;
+  }
+  function mergeTask(local, remote, base) {
+    var winner = wins(local, remote) ? local : remote;
+    if (!base || local.createdAt !== remote.createdAt || base.createdAt !== local.createdAt)
+      return clone(winner);
+    var state = chooseGroup(local, remote, base, winner, decision);
+    var content = chooseGroup(local, remote, base, winner, details);
+    var result = clone(content);
+    applyFlags(result, flags(state));
+    result.updatedAt = winner.updatedAt;
+    result.deviceId = winner.deviceId;
+    return result;
+  }
+  function merge(local, remote, base) {
+    if (base && base.schema !== 3 && remote.schema === 3) base = toSchema3(base);
+    var baseline = base ? taskMap(base) : Object.create(null);
+    if (local.schema !== 3 && remote.schema === 3) {
+      var original = taskMap(local);
+      local = toSchema3(local);
+      // A resolution changes updatedAt, not who moved. Avoid manufacturing a
+      // whoSince edit during migration that could mask collector changes.
+      local.tasks.forEach(function (t) {
+        var before = baseline[t.id];
+        if (before && original[t.id].whoSince === undefined && equalValue(t.who, before.who))
+          t.whoSince = before.whoSince;
+      });
+    }
     if ((local.schema === 3) !== (remote.schema === 3)) {
       var error = new Error('Task schema changed; pending edits are preserved. Reconcile them before syncing the migrated board.');
       error.code = 'SCHEMA_CHANGED';
@@ -446,8 +365,7 @@
     });
     remote.tasks.forEach(function (r) {
       var current = map[r.id];
-      /* Exact LWW ties use the fetched remote record. */
-      if (!current || !wins(current, r)) map[r.id] = clone(r);
+      map[r.id] = current ? mergeTask(current, r, baseline[r.id]) : clone(r);
     });
 
     var result = clone(remote);
@@ -498,15 +416,13 @@
       body: body ? JSON.stringify(body) : undefined
     });
   }
-  function contentPath(inboxFile) {
-    var path = inboxFile ? cfg.path.slice(0, cfg.path.lastIndexOf('/') + 1) + 'inbox.json' : cfg.path;
-    return '/contents/' + path.split('/').map(encodeURIComponent).join('/');
+  function contentPath() {
+    return '/contents/' + cfg.path.split('/').map(encodeURIComponent).join('/');
   }
-  async function getRemote(epoch, inboxFile) {
-    var res = await gh(epoch, 'GET', contentPath(inboxFile) + '?ref=' + encodeURIComponent(cfg.branch));
+  async function getRemote(epoch) {
+    var res = await gh(epoch, 'GET', contentPath() + '?ref=' + encodeURIComponent(cfg.branch));
     assertCurrent(epoch);
     if (res.status === 404) {
-      if (inboxFile) return { doc: emptyInbox(), sha: null };
       /* A missing file is not evidence that this private repo is accessible. */
       var repoResponse = await gh(epoch, 'GET', '');
       assertCurrent(epoch);
@@ -516,6 +432,11 @@
     if (!res.ok) throw apiError('GET', res.status);
     var entry = await res.json();
     assertCurrent(epoch);
+    // The blob identity covers the whole file. Avoid decoding, sorting, persisting
+    // and rebuilding a clean board on each unchanged poll.
+    if (entry.sha && entry.sha === meta.sha) {
+      return { unchanged: true, sha: entry.sha };
+    }
     var content = entry.content;
     if (!content && entry.size > 0) {
       var blobResponse = await gh(epoch, 'GET', '/git/blobs/' + entry.sha);
@@ -526,7 +447,7 @@
       content = blob.content;
     }
     return {
-      doc: (inboxFile ? validateInbox : validateDoc)(JSON.parse(b64decode(content))),
+      doc: validateDoc(JSON.parse(b64decode(content))),
       sha: entry.sha
     };
   }
@@ -559,25 +480,33 @@
     return syncPromise;
   }
   async function runSync(epoch) {
-    setStatus('busy', 'Syncing…');
+    if (!meta.lastSync || meta.dirty) setStatus('busy', 'Syncing…');
     try {
       var completed = false;
       for (var attempt = 0; attempt < 6; attempt++) {
         assertCurrent(epoch);
         var remote = await getRemote(epoch);
         assertCurrent(epoch);
+        // Check the live dirty flag here, after all GET continuations. Even an
+        // unchanged blob needs a write if the user acted while it was in flight.
+        if (remote.unchanged && !meta.dirty && !storageError) {
+          meta.lastSync = now();
+          netFails = 0;
+          setStatus('ok', relativeSync());
+          return;
+        }
 
-        /*
-         * Read the live document after GET resolves. Edits during GET are
-         * included; merge never mutates either input.
-         */
-        doc = meta.dirty ? merge(doc, remote.doc) : clone(remote.doc);
-        meta.base = clean(remote.doc);
-        meta.sha = remote.sha;
-        persist();
-        render();
+        // With an unchanged baseline the live document already contains every
+        // local edit. Skip even the merge and redraw in the usual save path.
+        if (!remote.unchanged) {
+          doc = meta.dirty ? merge(doc, remote.doc, meta.base) : clone(remote.doc);
+          meta.base = clean(remote.doc);
+          meta.sha = remote.sha;
+          persist();
+          render();
+        }
 
-        if (sameDoc(doc, remote.doc)) {
+        if (!meta.dirty) {
           completed = true;
           break;
         }
@@ -597,16 +526,14 @@
         if (response.ok) {
           var result = await response.json();
           assertCurrent(epoch);
-          meta.base = published;
           if (!result || !result.content || !result.content.sha) throw apiError('PUT', response.status);
+          // The SHA and baseline must advance together, only on acknowledgement.
+          meta.base = published;
           meta.sha = result.content.sha;
           acknowledge(published);
 
-          /*
-           * Preserve edits made after the snapshot. Their versions exceed the
-           * sent versions; they remain dirty against the published baseline.
-           */
-          doc = merge(doc, published);
+          // Keep the live document. Any actions during PUT are still dirty
+          // against the acknowledged snapshot and will be sent on the next pass.
           completed = true;
           break;
         }
@@ -621,12 +548,9 @@
         throw apiError('PUT', response.status);
       }
       if (!completed) throw new Error('Repeated sync conflicts');
-      updateDirty();
-
       netFails = 0;
       meta.lastSync = now();
       persist();
-      render();
       if (storageError) {
         setStatus('err', storageError);
       } else if (meta.dirty) {
@@ -693,33 +617,21 @@
     }
     return null;
   }
-  /* A no-op edit must not win LWW. */
-  function taskSig(t) {
-    var c = {}, k;
-    for (k in t) if (k !== 'updatedAt' && k !== 'deviceId' && k.charAt(0) !== '_') c[k] = t[k];
-    return JSON.stringify(canonical(c));
-  }
-  function touch(t, before) {
+  function touch(t) {
     if (!active || closing) return;
-    if (before != null && taskSig(t) === before) return;
     t.updatedAt = Math.max(now(), (t.updatedAt || 0) + 1);
     t.deviceId = cfg.deviceId;
     doc.updatedAt = Math.max(doc.updatedAt || 0, t.updatedAt);
-    persist();
+    persist(t);
     render();
     if (syncing) again = true;
+    if (!demo && !storageError) setStatus('busy', navigator.onLine === false ? 'Offline · queued' : 'Saving…');
     schedule();
   }
-  function addTask(raw) {
+  function addTask(raw, recipient, requirements) {
     if (!active || closing) return;
     raw = raw.trim();
     if (!raw) return;
-    var room = '', text = raw;
-    var match = /^([^:]{1,60}):\s+(.+)$/.exec(raw);
-    if (match) {
-      room = match[1].trim();
-      text = match[2].trim();
-    }
     var max = NATIVE_MIN - 1;
     doc.tasks.forEach(function (t) {
       if (t.id >= NATIVE_MIN && t.id > max) max = t.id;
@@ -728,9 +640,9 @@
     var task = {
       id: max + 1,
       label: String(max + 1),
-      room: room,
-      text: text,
-      title: shortTitle(text || raw),
+      room: '',
+      text: raw, action: raw, recipient: recipient, requirements: requirements,
+      title: shortTitle(raw),
       titleAuto: true,
       detail: raw,
       note: '',
@@ -751,328 +663,13 @@
       task.whoSince = ts;
     } else {
       task.section = 'today';
-      task.owner = whoToOwner({ kind: 'me' });
+      task.owner = 'you';
       task.hidden = false;
     }
     doc.tasks.push(task);
     touch(task);
     return task;
   }
-  function changeTask(t, field, value, batch) {
-    if (!active || closing || !t || t.deleted) return false;
-    var before = taskSig(t), schema3 = doc.schema === 3;
-    if (field === 'who') {
-      if (!value || !/^(me|chase|waiting)$/.test(value.kind)) return false;
-      var who = { kind: value.kind };
-      if (who.kind !== 'me') {
-        who.name = String(value.name || '').trim();
-        if (!who.name) return false;
-      }
-      if (JSON.stringify(canonical(taskWho(t))) === JSON.stringify(canonical(who))) return true;
-      if (schema3) { t.who = who; t.whoSince = now(); }
-      else t.owner = whoToOwner(who);
-    } else if (field === 'when') {
-      if (!value || !/^(today|next|later|date|event)$/.test(value.kind)) return false;
-      var when = { kind: value.kind };
-      if (when.kind === 'date') {
-        when.date = parseDate(value.date);
-        if (!when.date) { toast('Invalid calendar date'); return false; }
-      }
-      if (when.kind === 'event') {
-        when.event = String(value.event || '').trim();
-        if (!when.event) return false;
-      }
-      if (JSON.stringify(canonical(taskWhen(t))) === JSON.stringify(canonical(when))) return true;
-      if (schema3) { t.when = when; t.whenManual = true; }
-      else applyWhenSchema2(t, when);
-    } else if (field === 'kind') {
-      if (value !== 'task' && value !== 'idea') return false;
-      if (schema3) {
-        t.kind = value;
-        if (!batch) { t.when = { kind: 'later' }; t.whenManual = true; }
-      } else {
-        t.section = value === 'idea' ? 'ideas' : 'longterm';
-        t.sectionManual = true;
-        applyWhenSchema2(t, { kind: 'later' });
-      }
-    } else if (field === 'title') {
-      if (String(value) === (t.title || t.text || '')) return true;
-      value = shortTitle(value);
-      if (!value) return false;
-      if (value === (t.title || t.text || '')) return true;
-      t.title = value; t.titleAuto = false;
-    } else if (field === 'text') {
-      if (!String(value).trim()) return false;
-      t.text = String(value);
-      if (t.titleAuto) t.title = shortTitle(value);
-    } else if (field === 'note' || field === 'room') {
-      if (String(t[field] || '') === String(value)) return true;
-      t[field] = String(value);
-    } else return false;
-    if (!batch) touch(t, before);
-    return true;
-  }
-
-
-  /* ---------- drag ---------- */
-
-  var drag = {
-    active: false,
-    press: false,
-    pointerId: null,
-    kind: '',
-    id: null,
-    li: null,
-    ghost: null,
-    startX: 0,
-    startY: 0,
-    x: 0,
-    y: 0,
-    raf: 0,
-    scrollRaf: 0,
-    target: null,
-    timer: 0,
-    before: null
-  };
-  var swallowClick = false;
-
-  function isInteractive(el) {
-    return !!(el && el.closest('button,input,select,textarea,label,a'));
-  }
-  function pointFromTouch(e) {
-    var t = e.changedTouches && e.changedTouches[0];
-    if (!t && e.touches) t = e.touches[0];
-    return t ? { x: t.clientX, y: t.clientY } : null;
-  }
-  function clearDropTarget() {
-    if (drag.target) {
-      drag.target.className = drag.target.className.replace(/\s*drop-target/g, '');
-      drag.target = null;
-    }
-  }
-  function setDropTarget(sec) {
-    if (sec === drag.target) return;
-    clearDropTarget();
-    if (sec) {
-      drag.target = sec;
-      if ((' ' + sec.className + ' ').indexOf(' drop-target ') === -1) {
-        sec.className += ' drop-target';
-      }
-    }
-  }
-  function dragSectionAt(x, y) {
-    var el = document.elementFromPoint(x, y);
-    var group = el && el.closest ? el.closest('.tgroup[data-trigger]') : null;
-    if (group) return group;
-    var sec = el && el.closest ? el.closest('.sec[data-when]') : null;
-    return sec;
-  }
-  function updateGhost() {
-    drag.raf = 0;
-    if (!drag.active || !drag.ghost) return;
-    drag.ghost.style.webkitTransform = 'translate3d(' + drag.x + 'px,' + drag.y + 'px,0)';
-    drag.ghost.style.transform = 'translate3d(' + drag.x + 'px,' + drag.y + 'px,0)';
-    setDropTarget(dragSectionAt(drag.x, drag.y));
-  }
-  function scheduleGhost() {
-    if (!drag.raf) drag.raf = requestAnimationFrame(updateGhost);
-  }
-  function autoScroll() {
-    var h = window.innerHeight || document.documentElement.clientHeight || 0;
-    var edge = 60, speed = 0;
-    if (drag.active && h) {
-      if (drag.y < edge) speed = -Math.ceil((edge - drag.y) / edge * 18);
-      else if (drag.y > h - edge) speed = Math.ceil((drag.y - (h - edge)) / edge * 18);
-      if (speed) { window.scrollBy(0, speed); scheduleGhost(); }
-    }
-    if (drag.active) drag.scrollRaf = requestAnimationFrame(autoScroll);
-    else drag.scrollRaf = 0;
-  }
-  function startDrag() {
-    if (!drag.press || drag.active || !drag.li) return;
-    var t = byId(drag.id);
-    if (!t || t.deleted) return;
-    drag.active = true;
-    drag.before = taskSig(t);
-    document.body.className +=
-      (document.body.className ? ' ' : '') + 'dragging';
-    drag.li.className += ' dragging-source';
-    drag.ghost = drag.li.cloneNode(true);
-    drag.ghost.className += ' drag-ghost';
-    drag.ghost.style.left = '0';
-    drag.ghost.style.top = '0';
-    drag.ghost.style.width = drag.li.offsetWidth + 'px';
-    drag.ghost.style.webkitTransform = 'translate3d(' + drag.x + 'px,' + drag.y + 'px,0)';
-    drag.ghost.style.transform = 'translate3d(' + drag.x + 'px,' + drag.y + 'px,0)';
-    document.body.appendChild(drag.ghost);
-    if (navigator.vibrate && drag.kind !== 'mouse') navigator.vibrate(10);
-    scheduleGhost();
-    if (!drag.scrollRaf) drag.scrollRaf = requestAnimationFrame(autoScroll);
-  }
-  function onTargetTouchMove(e) { e.stopPropagation(); touchMove(e); }
-  function onTargetTouchEnd(e) {
-    e.stopPropagation();
-    if (drag.press && drag.kind === 'touch') finishDrag(e.type === 'touchcancel');
-  }
-  function unbindTouchTarget() {
-    var el = drag.touchEl;
-    if (!el) return;
-    drag.touchEl = null;
-    el.removeEventListener('touchmove', onTargetTouchMove, { passive: false });
-    el.removeEventListener('touchend', onTargetTouchEnd);
-    el.removeEventListener('touchcancel', onTargetTouchEnd);
-  }
-  function resetDrag() {
-    var wasActive = drag.active;
-    unbindTouchTarget();
-    clearTimeout(drag.timer);
-    if (drag.raf) cancelAnimationFrame(drag.raf);
-    if (drag.scrollRaf) cancelAnimationFrame(drag.scrollRaf);
-    if (drag.ghost && drag.ghost.parentNode) drag.ghost.parentNode.removeChild(drag.ghost);
-    if (drag.li) drag.li.className = drag.li.className.replace(/\s*dragging-source/g, '');
-    document.body.className = document.body.className.replace(/\s*dragging/g, '');
-    clearDropTarget();
-    drag.active = false;
-    drag.press = false;
-    drag.pointerId = null;
-    drag.kind = '';
-    drag.id = null;
-    drag.li = null;
-    drag.ghost = null;
-    drag.raf = 0;
-    drag.scrollRaf = 0;
-    drag.timer = 0;
-    drag.before = null;
-    if (wasActive) render();
-  }
-  function finishDrag(cancel) {
-    var wasActive = drag.active;
-    var target = drag.target;
-    var id = drag.id;
-    var kind = target && target.getAttribute('data-when');
-    var event = target && target.getAttribute('data-trigger');
-    resetDrag();
-    if (!wasActive) return;
-    swallowClick = true;
-    setTimeout(function () { swallowClick = false; }, 350);
-    if (cancel || !target) return;
-    var t = byId(id);
-    if (!t || t.deleted) return;
-    if (event != null) changeTask(t, 'when', { kind: 'event', event: event });
-    else if (kind === 'date' || kind === 'event') openEditor(t, kind);
-    else if (kind) changeTask(t, 'when', { kind: kind });
-  }
-  function beginPress(li, x, y, kind, pointerId) {
-    if (!active || closing) return;
-    if (drag.press || drag.active) resetDrag();
-    drag.press = true;
-    drag.pointerId = pointerId;
-    drag.kind = kind;
-    drag.id = li.getAttribute('data-id');
-    drag.li = li;
-    drag.startX = x;
-    drag.startY = y;
-    drag.x = x;
-    drag.y = y;
-    if (kind !== 'mouse') {
-      drag.timer = setTimeout(startDrag, 250);
-    }
-  }
-  function movePress(x, y, e) {
-    if (!drag.press) return;
-    drag.x = x;
-    drag.y = y;
-    var dx = x - drag.startX, dy = y - drag.startY;
-    var dist = Math.sqrt(dx * dx + dy * dy);
-    if (drag.active) {
-      if (e && e.cancelable) e.preventDefault();
-      scheduleGhost();
-      return;
-    }
-    if (drag.kind === 'mouse') {
-      if (dist > 5) startDrag();
-    } else if (dist > 8) {
-      resetDrag();
-    }
-  }
-  function pointerDown(e) {
-    if (e.button != null && e.button !== 0) return;
-    var li = e.target.closest && e.target.closest('li.task');
-    if (!li || isInteractive(e.target)) return;
-    /* Touch uses touch events (non-passive touchmove) so a long-press drag can block scrolling on iOS. */
-    if (e.pointerType === 'touch') return;
-    beginPress(li, e.clientX, e.clientY,
-      e.pointerType === 'mouse' || !e.pointerType ? 'mouse' : 'touch',
-      e.pointerId);
-  }
-  function pointerMove(e) {
-    if (!drag.press || drag.pointerId !== e.pointerId) return;
-    movePress(e.clientX, e.clientY, e);
-  }
-  function pointerUp(e) {
-    if (!drag.press || drag.pointerId !== e.pointerId) return;
-    finishDrag(false);
-  }
-  function touchStart(e) {
-    if (e.touches && e.touches.length > 1) return;
-    var li = e.target.closest && e.target.closest('li.task');
-    var p = pointFromTouch(e);
-    if (!li || !p || isInteractive(e.target)) return;
-    beginPress(li, p.x, p.y, 'touch', null);
-    /* Listen on the touched node itself so moves still arrive if it gets detached. */
-    drag.touchEl = e.target;
-    e.target.addEventListener('touchmove', onTargetTouchMove, { passive: false });
-    e.target.addEventListener('touchend', onTargetTouchEnd);
-    e.target.addEventListener('touchcancel', onTargetTouchEnd);
-  }
-  function touchMove(e) {
-    var p = pointFromTouch(e);
-    if (!p) return;
-    movePress(p.x, p.y, e);
-  }
-  function mouseMove(e) {
-    if (!drag.press || drag.kind !== 'mouse') return;
-    movePress(e.clientX, e.clientY, e);
-  }
-  function mouseUp() {
-    if (!drag.press || drag.kind !== 'mouse') return;
-    finishDrag(false);
-  }
-  var dragWired = false;
-  function wireDrag() {
-    var list = $('#list');
-    if (!list) return;
-    list.addEventListener('touchstart', touchStart, { passive: true });
-    list.addEventListener(window.PointerEvent ? 'pointerdown' : 'mousedown', pointerDown);
-    if (dragWired) return;
-    dragWired = true;
-    document.addEventListener('touchmove', touchMove, { passive: false });
-    document.addEventListener('touchend', function () { if (drag.press && drag.kind === 'touch') finishDrag(false); });
-    document.addEventListener('touchcancel', function () { if (drag.press && drag.kind === 'touch') finishDrag(true); });
-    if (window.PointerEvent) {
-      document.addEventListener('pointermove', pointerMove);
-      document.addEventListener('pointerup', pointerUp);
-      document.addEventListener('pointercancel', function (e) {
-        if (drag.press && drag.pointerId === e.pointerId) finishDrag(true);
-      });
-    } else {
-      document.addEventListener('mousemove', mouseMove);
-      document.addEventListener('mouseup', mouseUp);
-    }
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && drag.press) finishDrag(true);
-    });
-    document.addEventListener('click', function (e) {
-      if (!swallowClick) return;
-      swallowClick = false;
-      e.preventDefault();
-      e.stopPropagation();
-    }, true);
-  }
-
-  /* ---------- rendering ---------- */
-
-
   function relativeSync() {
     var minutes = Math.max(0, Math.floor((now() - meta.lastSync) / 60000));
     if (!minutes) return 'Synced just now';
@@ -1117,562 +714,133 @@
       el.innerHTML = '';
     }, undo ? 6000 : 3000);
   }
-  function updateOwnerChips() {
-    var wrap = $('#ownerFilters');
-    if (!wrap) return;
-    Array.prototype.forEach.call(wrap.querySelectorAll('.chip'), function (chip) {
-      chip.className = 'chip' +
-        (chip.getAttribute('data-owner') === ui.ownerFilter ? ' active' : '');
+  // Only lifecycle fields belong to the board. Extraction and evidence stay with the collector.
+  var lifecycle = ['done', 'doneAt', 'deleted', 'obsolete', 'obsoleteAt'];
+  function flags(t) {
+    var values = {};
+    lifecycle.forEach(function (key) { if (key in t) values[key] = t[key]; });
+    // Older writers sometimes encoded obsolete in status. Other status
+    // values are collector metadata and must survive a board action.
+    if (t.status === 'obsolete') values.status = t.status;
+    return values;
+  }
+  function applyFlags(t, values) {
+    lifecycle.forEach(function (key) {
+      if (key in values) t[key] = values[key];
+      else delete t[key];
+    });
+    if (values.status === 'obsolete') t.status = values.status;
+    else if (t.status === 'obsolete') delete t.status;
+  }
+  function resolveTask(id, action) {
+    var t = byId(id);
+    if (!active || closing || !t || !['done','obsolete','delete','restore'].includes(action)) return;
+    var prior = flags(t), created = t.createdAt;
+    t.done = action === 'done';
+    t.deleted = action === 'delete' || action === 'obsolete';
+    if (t.done) t.doneAt = now(); else delete t.doneAt;
+    if (action === 'obsolete') { t.obsolete = true; t.obsoleteAt = now(); }
+    else { delete t.obsolete; delete t.obsoleteAt; }
+    if (t.status === 'obsolete') delete t.status;
+    var after = flags(t);
+    if (equalValue(prior, after)) return;
+    touch(t);
+    toast({done:'Completed',obsolete:'Marked obsolete',delete:'Task deleted',restore:'Task restored'}[action], function () {
+      var current = byId(id);
+      if (!current || current.createdAt !== created || !equalValue(flags(current), after))
+        return toast('This task changed. Check its current status.');
+      applyFlags(current, prior);
+      touch(current);
     });
   }
   function renderShell() {
-    if (!active) return;
-    $('#app').innerHTML =
-      (demo ? '<div class="demo-banner">Demo · fictional tasks · changes stay in this browser ' +
-        '<a href="./">Leave demo</a></div>' : '') +
-      '<header class="top"><div class="row1"><h1>Tasks</h1>' +
-      '<span class="count" id="count"></span><span class="spacer"></span>' +
-      '<span class="sync" id="sync"></span>' +
-      '<button class="btn small" id="searchButton" aria-label="Search tasks (/)" title="Search (/)">⌕</button>' +
-      '<button class="btn small" id="moreButton" aria-label="More options" aria-expanded="false">⋯</button>' +
-      '<button class="btn small" id="lock-button" data-tasks-lock title="Lock Tasks">Lock</button>' +
-      '</div><div id="moreMenu" class="more-menu" hidden>' +
-      '<details><summary>View</summary><button class="btn small" id="viewDates">Toggle scheduled dates</button></details>' +
-      '<button class="btn small" id="syncNow">Sync now</button> ' +
-      '<button class="btn small" data-tasks-settings>Settings</button> ' +
-      '<button class="btn small" id="helpButton">Help</button>' +
-      (demo ? ' <button class="btn small" id="resetDemo">Reset demo</button>' : '') +
-      '</div><section id="helpPanel" class="help-panel" aria-label="Keyboard shortcuts" hidden>' +
-      '<strong>Keyboard shortcuts</strong><button class="btn small" id="helpClose">Close</button>' +
-      '<p>j / k · Move between visible tasks<br>Enter · Expand focused task<br>' +
-      '/ · Search<br>? · Help<br>Esc · Close editor, menu or help</p>' +
-      '<p>Task changes save automatically. Tasks from bots arrive directly in your list. ' +
-      'Shortcuts are inactive in inputs, editors and lock screens.</p>' +
-      '</section><form class="add" id="add" autocomplete="off">' +
-      '<input class="input" id="addText" aria-label="Add a task" placeholder="Add a task (Room: task works too)">' +
-      '<button class="btn primary">Add</button></form>' +
-      '<div class="tools" id="searchTools" hidden><input class="input" id="q" type="search" ' +
-      'aria-label="Search tasks" placeholder="Search tasks"></div>' +
-      '<div class="chips" id="ownerFilters">' +
-      '<button type="button" class="chip" data-owner="all">Everyone</button>' +
-      '<button type="button" class="chip" data-owner="me">My move</button>' +
-      '<button type="button" class="chip" data-owner="chase">Chasing</button>' +
-      '<button type="button" class="chip" data-owner="waiting">Waiting</button>' +
-      '<button type="button" class="chip" data-owner="stale">Stale</button>' +
-      '<select class="select" id="roomFilter" aria-label="Filter by room"></select></div>' +
-      '<nav id="tabs" class="tabs" aria-label="Task views">' +
-      '<button type="button" data-tab="tasks">Tasks</button>' +
-      '<button type="button" data-tab="ideas">Ideas</button>' +
-      '<button type="button" data-tab="done">Done this week</button></nav></header><main id="list"></main>' +
-      '<div class="toast" id="toast" role="status" aria-live="polite"></div>';
-
-    $('#q').value = ui.query;
-    $('#searchTools').hidden = !ui.query;
-    $('#add').onsubmit = function (e) {
-      e.preventDefault();
-      if (!active || closing) return;
-      finishEditor(true);
-      addTask($('#addText').value);
-      $('#addText').value = '';
-    };
-    $('#q').oninput = function () {
-      if (!active || closing) return;
-      finishEditor(true);
-      ui.query = this.value.toLowerCase();
-      persistUi();
-      render();
-    };
-    $('#searchButton').onclick = showSearch;
-    $('#roomFilter').onchange = function () {
-      var room = this.value;
-      finishEditor(true);
-      ui.roomFilter = room;
-      persistUi();
-      render();
-    };
-    $('#tabs').onclick = function (e) {
-      var button = e.target.closest('[data-tab]');
-      if (!button || !active || closing) return;
-      finishEditor(true);
-      ui.tab = button.getAttribute('data-tab');
-      persistUi();
-      render();
-    };
-    $('#ownerFilters').onclick = function (e) {
-      if (!active || closing) return;
-      var button = e.target.closest('button');
-      if (!button) return;
-      finishEditor(true);
-      ui.ownerFilter = button.getAttribute('data-owner');
-      persistUi();
-      updateOwnerChips();
-      render();
-    };
-    $('#syncNow').onclick = function () { sync(); };
-    $('#moreButton').onclick = function () {
-      $('#moreMenu').hidden = !$('#moreMenu').hidden;
-      this.setAttribute('aria-expanded', String(!$('#moreMenu').hidden));
-    };
-    $('#viewDates').onclick = function () {
-      finishEditor(true);
-      ui.datesCollapsed = !ui.datesCollapsed;
-      persistUi(); render();
-    };
-    $('#helpButton').onclick = toggleHelp;
-    $('#helpClose').onclick = closePanels;
-    if (demo) {
-      $('#lock-button').onclick = function () { window.location.href = './'; };
-      $('#resetDemo').onclick = resetDemo;
-    }
+    if (board) board.destroy();
+    board = window.mountBoard($('#app'), {
+      demo:demo, resolve:resolveTask, add:addTask, reset:resetDemo, sync:sync,
+      tasks:function () { return doc.tasks; }
+    });
     refreshSyncTime();
-    $('#list').addEventListener('click', onListClick);
-    $('#list').addEventListener('change', onListChange);
-    wireDrag();
-    updateOwnerChips();
-    setStatus(ui.status === 'idle' ? 'busy' : ui.status, ui.msg || 'Loading…');
   }
-  function localDay(value) {
-    var d = new Date(value), month = d.getMonth() + 1, day = d.getDate();
-    return d.getFullYear() + '-' + (month < 10 ? '0' : '') + month + '-' + (day < 10 ? '0' : '') + day;
-  }
-  function displayDay(value) {
-    return new Date(value + 'T12:00:00').toLocaleDateString(undefined,
-      { weekday: 'short', day: 'numeric', month: 'short' });
-  }
-  function pillHtml(t) {
-    if (t.who.kind === 'chase' || t.who.kind === 'waiting') {
-      var since = Number(t.whoSince) || Date.parse(t.whoSince) || now();
-      var age = Math.max(0, Math.floor((now() - since) / 86400000));
-      return '<span class="owner ' + t.who.kind + (age >= 10 ? ' red' : age >= 5 ? ' amber' : '') +
-        '">' + esc((t.who.kind === 'chase' ? 'Chasing ' : 'Waiting on ') + (t.who.name || '') +
-        ' · ' + age + 'd') + '</span>';
-    }
-    if (t.who.kind === 'me' && !t.done) {
-      var ownAge = addedAgeDays(t);
-      if (ownAge === null) return '';
-      return '<span class="owner me">' + esc('You · ' + ownAge + 'd') + '</span>';
-    }
-    return '';
-  }
-  function taskHtml(raw, showEvent) {
-    var t = taskView(raw), title = t.title || t.text || '';
-    var date = t.when.kind === 'date' && t.when.date;
-    return '<li class="task' + (t.done ? ' done' : '') +
-      (String(focusId) === String(t.id) ? ' focused' : '') + '" data-id="' + esc(t.id) + '">' +
-      '<input type="checkbox"' + (t.done ? ' checked' : '') + ' aria-label="Done #' + esc(t.id) + '">' +
-      '<div class="body"><span class="main">' +
-      (t.room ? '<span class="room">' + esc(t.room) + ' · </span>' : '') +
-      '<span class="txt">' + esc(title) + '</span>' +
-      (date ? '<span class="date-tag">' + (date <= localDay(now()) ? 'from ' : '') + esc(displayDay(date)) + '</span>' : '') +
-      (showEvent === true && t.when.event ? '<span class="date-tag event-tag">after: ' + esc(t.when.event) + '</span>' : '') +
-      '</span>' + pillHtml(t) +
-      '<button type="button" class="badge" data-act="copy" title="Copy task ID">#' + esc(t.id) + '</button>' +
-      (t.detail && t.detail !== title ? '<div class="note">' + esc(t.detail) + '</div>' : '') +
-      '</div></li>';
-  }
-  /* Events shared by several tasks get a collapsible group; a one-task event is a plain row tagged with its event. */
-  function triggerGroupsHtml(tasks) {
-    var groups = Object.create(null), singles = [];
-    tasks.forEach(function (t) {
-      var event = taskView(t).when.event || '';
-      if (!groups[event]) groups[event] = [];
-      groups[event].push(t);
-    });
-    var html = Object.keys(groups).sort().map(function (event) {
-      if (groups[event].length === 1) { singles.push(groups[event][0]); return ''; }
-      sortByAdded(groups[event]);
-      var collapsed = !!ui.collapsedTriggers[event];
-      return '<div class="tgroup' + (collapsed ? ' collapsed' : '') + '" data-trigger="' + esc(event) + '">' +
-        '<button type="button" class="tgroup-h" aria-expanded="' + !collapsed + '">' +
-        '<span class="caret">' + (collapsed ? '▸' : '▾') + '</span><span class="tlabel">' +
-        esc(event) + '</span><span class="tcount">' + groups[event].length + '</span></button>' +
-        '<ul>' + groups[event].map(taskHtml).join('') + '</ul></div>';
-    }).join('');
-    sortByAdded(singles);
-    if (singles.length) {
-      html += '<ul class="event-singles">' + singles.map(function (t) { return taskHtml(t, true); }).join('') + '</ul>';
-    }
-    return html;
-  }
-  function render() {
-    if (!active) return;
-    document.title = 'Tasks';
-    if (editor) return;
-    var list = $('#list');
-    if (!list) return;
-    /* Do not detach the touched node while a drag is active. */
-    if (drag.active) { drag.renderPending = true; return; }
-    var rooms = Object.create(null), openCount = 0, today = localDay(now());
-    doc.tasks.forEach(function (raw) {
-      var t = taskView(raw);
-      if (t.deleted) return;
-      if (t.room) rooms[t.room] = true;
-      if (!t.done && t.kind !== 'idea') openCount++;
-    });
-    $('#roomFilter').innerHTML = '<option value="">Room · All rooms</option>' +
-      Object.keys(rooms).sort().map(function (room) {
-        return '<option value="' + esc(room) + '">' + esc(room) + '</option>';
-      }).join('');
-    $('#roomFilter').value = ui.roomFilter;
-    $('#count').textContent = openCount + ' open';
-    Array.prototype.forEach.call($('#tabs').querySelectorAll('[data-tab]'), function (button) {
-      var selected = button.getAttribute('data-tab') === ui.tab;
-      button.className = selected ? 'active' : '';
-      button.setAttribute('aria-current', selected ? 'page' : 'false');
-    });
-    updateOwnerChips();
-    var visible = doc.tasks.filter(function (raw) {
-      var t = taskView(raw);
-      if (t.deleted) return false;
-      if (ui.ownerFilter === 'stale') { if (!isStaleTask(t)) return false; }
-      else if (ui.ownerFilter !== 'all' && t.who.kind !== ui.ownerFilter) return false;
-      if (ui.roomFilter && t.room !== ui.roomFilter) return false;
-      return !ui.query || [t.id, t.title, t.text, t.detail, t.note, t.room, t.who.name,
-        t.when.event, (t.tags || []).join(' ')].join(' ').toLowerCase().indexOf(ui.query) !== -1;
-    });
-    var html = '', filtered = ui.query || ui.ownerFilter !== 'all' || ui.roomFilter;
-    if (ui.tab === 'done') {
-      var monday = new Date(now()), days = Object.create(null);
-      monday.setHours(0, 0, 0, 0);
-      monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
-      var end = new Date(monday.getTime()); end.setDate(end.getDate() + 7);
-      visible.filter(function (t) {
-        var stamp = Number(t.doneAt) || Date.parse(t.doneAt);
-        return t.done && stamp >= monday.getTime() && stamp < end.getTime();
-      }).sort(function (a, b) {
-        return (Number(b.doneAt) || Date.parse(b.doneAt)) - (Number(a.doneAt) || Date.parse(a.doneAt));
-      }).forEach(function (t) {
-        var day = localDay(Number(t.doneAt) || Date.parse(t.doneAt));
-        if (!days[day]) days[day] = [];
-        days[day].push(t);
-      });
-      html = Object.keys(days).sort().reverse().map(function (day) {
-        return '<section class="sec" data-day="' + day + '"><h2>' + esc(displayDay(day)) +
-          '</h2><ul>' + days[day].map(taskHtml).join('') + '</ul></section>';
-      }).join('');
-    } else if (ui.tab === 'ideas') {
-      html = '<ul>' + sortByAdded(visible.filter(function (t) {
-        return !t.done && taskView(t).kind === 'idea';
-      })).map(taskHtml).join('') + '</ul>';
-    } else {
-      var groups = { today: [], next: [], event: [], later: [], date: [] };
-      visible.forEach(function (raw) {
-        var t = taskView(raw), kind = t.when.kind;
-        if (t.done || t.kind === 'idea') return;
-        if (kind === 'date' && t.when.date <= today) kind = 'today';
-        (groups[kind] || groups.next).push(raw);
-      });
-      ['today', 'next', 'event', 'later', 'date'].forEach(function (kind) {
-        sortByAdded(groups[kind]);
-      });
-      var names = { today: 'Today', next: 'Next', event: 'After an event', later: 'Later', date: 'On a date' };
-      html = ['today', 'next', 'event', 'later', 'date'].map(function (kind) {
-        var tasks = groups[kind];
-        var toggle = kind === 'date' ? 'dates-toggle' : kind === 'event' ? 'events-toggle' : '';
-        var collapsed = (kind === 'date' && ui.datesCollapsed) || (kind === 'event' && ui.eventsCollapsed);
-        if (!tasks.length && filtered) return '';
-        return '<section class="sec' + (collapsed ? ' dates-collapsed' : '') +
-          '" data-when="' + kind + '"><h2>' +
-          (toggle ? '<button type="button" class="' + toggle + '" aria-expanded="' + !collapsed + '">' +
-          (collapsed ? '▸ ' : '▾ ') : '') + names[kind] + ' <span>' + tasks.length + '</span>' +
-          (toggle ? '</button>' : '') + '</h2>' +
-          (kind === 'event' ? (collapsed ? '' : triggerGroupsHtml(tasks)) : '<ul>' + tasks.map(taskHtml).join('') + '</ul>') +
-          '</section>';
-      }).join('');
-    }
-    list.innerHTML = html || '<p class="empty">No tasks.</p>';
-  }
-  function onListChange(e) {
-    if (!active || closing || e.target.type !== 'checkbox') return;
-    var li = e.target.closest('li.task'), t = li && byId(li.getAttribute('data-id'));
-    if (!t || t.deleted) return;
-    if (editor) finishEditor(true);
-    t.done = e.target.checked;
-    if (t.done) t.doneAt = now();
-    else delete t.doneAt;
-    touch(t);
-  }
-  function onListClick(e) {
-    if (!active || closing) return;
-    var h = e.target.closest('.tgroup-h');
-    if (h) {
-      var event = h.closest('.tgroup').getAttribute('data-trigger');
-      ui.collapsedTriggers[event] = !ui.collapsedTriggers[event];
-      persistUi(); render(); return;
-    }
-    if (e.target.closest('.dates-toggle')) {
-      ui.datesCollapsed = !ui.datesCollapsed; persistUi(); render(); return;
-    }
-    if (e.target.closest('.events-toggle')) {
-      ui.eventsCollapsed = !ui.eventsCollapsed; persistUi(); render(); return;
-    }
-    if (e.target.closest('input,select,textarea,.inline-editor')) return;
-    var li = e.target.closest('li.task'), t = li && byId(li.getAttribute('data-id'));
-    if (!t || t.deleted) return;
-    var button = e.target.closest('button');
-    if (button && button.getAttribute('data-act') === 'copy') copyId(t.id);
-    else openEditor(t);
-  }
-
-  function restoreTask(saved) {
-    var current = byId(saved.id), restored = clone(saved);
-    restored.updatedAt = Math.max(restored.updatedAt || 0, current ? current.updatedAt || 0 : 0);
-    if (current) doc.tasks[doc.tasks.indexOf(current)] = restored;
-    else doc.tasks.push(restored);
-    touch(restored);
-  }
-  function copyId(id) {
-    var text = '#' + id;
-    function fallback() {
-      var input = document.createElement('textarea');
-      input.value = text;
-      input.className = 'copy-buffer';
-      document.body.appendChild(input);
-      input.select();
-      var copied = false;
-      try { copied = document.execCommand('copy'); } catch (ignore) {}
-      document.body.removeChild(input);
-      toast(copied ? 'Copied ' + text : 'Copy unavailable · ' + text);
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { toast('Copied ' + text); }, fallback);
-    } else fallback();
-  }
-  function suggestions(field) {
-    var values = Object.create(null);
-    doc.tasks.forEach(function (raw) {
-      var t = taskView(raw), value = field === 'names' ? t.who.name :
-        field === 'events' ? t.when.event : t.room;
-      if (!t.deleted && value) values[value] = true;
-    });
-    return Object.keys(values).sort().map(function (value) {
-      return '<option value="' + esc(value) + '"></option>';
-    }).join('');
-  }
-  function editorField(name, label, type, list) {
-    return '<label>' + label + '<input class="input" data-field="' + name +
-      '" type="' + (type || 'text') + '"' + (list ? ' list="' + list + '"' : '') + '></label>';
-  }
-  function openEditor(t, action) {
-    if (editor) finishEditor(true);
-    var view = taskView(t);
-    if (view.when.kind === 'date') ui.datesCollapsed = false;
-    if (view.when.kind === 'event') { ui.eventsCollapsed = false; delete ui.collapsedTriggers[view.when.event]; }
-    render();
-    var li = $('#list li.task[data-id="' + esc(t.id) + '"]');
-    if (!li) return;
-    var wrap = document.createElement('div'), backdrop = document.createElement('div');
-    wrap.className = 'inline-editor';
-    wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-label', 'Edit task #' + t.id);
-    backdrop.className = 'editor-backdrop';
-    backdrop.onclick = function () { finishEditor(true); };
-    li.querySelector('.body').appendChild(backdrop);
-    wrap.innerHTML = '<div class="editor-heading"><strong>Edit task #' + esc(t.id) +
-      '</strong><button type="button" class="btn" data-act="close" aria-label="Close task editor">Close</button></div>' +
-      '<fieldset><legend>Who moves next</legend><div class="segments">' +
-      [['me', 'Me'], ['chase', 'Chasing'], ['waiting', 'Waiting on']].map(function (pair) {
-        return '<button type="button" data-who="' + pair[0] + '">' + pair[1] + '</button>';
-      }).join('') + '</div><div data-extra="who">' + editorField('whoName', 'Name', 'text', 'taskNames') +
-      '</div></fieldset><fieldset><legend>When</legend><div class="segments">' +
-      [['today', 'Today'], ['next', 'Next'], ['later', 'Later'], ['date', 'On a date…'], ['event', 'After an event…']].map(function (pair) {
-        return '<button type="button" data-when-choice="' + pair[0] + '">' + pair[1] + '</button>';
-      }).join('') + '</div><div data-extra="date">' + editorField('whenDate', 'Date', 'date') +
-      '</div><div data-extra="event">' + editorField('whenEvent', 'Event', 'text', 'taskEvents') +
-      '</div></fieldset>' + editorField('room', 'Room', 'text', 'taskRooms') +
-      editorField('title', 'Title') +
-      '<label>Note<textarea class="input" data-field="note"></textarea></label>' +
-      '<datalist id="taskNames">' + suggestions('names') + '</datalist>' +
-      '<datalist id="taskEvents">' + suggestions('events') + '</datalist>' +
-      '<datalist id="taskRooms">' + suggestions('rooms') + '</datalist>' +
-      '<div class="editor-actions">' +
-      (view.kind === 'idea' ? '<button type="button" class="btn" data-act="make-task">Make it a task</button>' : '') +
-      '<button type="button" class="btn delete" data-act="del">Delete task</button></div>';
-    li.querySelector('.body').appendChild(wrap);
-    var values = { whoName: view.who.name || '', whenDate: view.when.date || '',
-      whenEvent: view.when.event || '', room: view.room || '', title: view.title || view.text || '', note: view.note || '' };
-    Object.keys(values).forEach(function (key) { wrap.querySelector('[data-field="' + key + '"]').value = values[key]; });
-    /* Bots add tasks directly; show which one did, and what it was reading. */
-    var origin = view.addedBy ? 'Added by ' + view.addedBy : view.acceptedFrom ? 'Accepted from the old Inbox' :
-      view.source === 'openmd' ? 'Imported from open.md' : view.source === 'cli' ? 'Added by a box agent' : '';
-    if (origin) {
-      var provenance = document.createElement('div'), parts = [origin];
-      var stamp = view.acceptedAt || view.createdAt;
-      if (stamp) parts.push(displayDay(localDay(Number(stamp) || Date.parse(stamp))));
-      if (view.sourceLabel) parts.push(view.sourceLabel);
-      else if (view.tags && view.tags.length) parts.push(view.tags.join(', '));
-      provenance.className = 'provenance';
-      provenance.textContent = parts.join(' · ');
-      if (view.sourceQuote) {
-        var quote = document.createElement('blockquote');
-        quote.className = 'provenance-quote';
-        quote.textContent = view.sourceQuote;
-        provenance.appendChild(quote);
-      }
-      wrap.appendChild(provenance);
-    }
-    editor = { id: t.id, wrap: wrap, backdrop: backdrop, who: view.who.kind,
-      when: action === 'date' || action === 'event' ? action : view.when.kind };
-    function refreshChoices() {
-      Array.prototype.forEach.call(wrap.querySelectorAll('[data-who]'), function (button) {
-        button.setAttribute('aria-pressed', String(button.getAttribute('data-who') === editor.who));
-      });
-      Array.prototype.forEach.call(wrap.querySelectorAll('[data-when-choice]'), function (button) {
-        button.setAttribute('aria-pressed', String(button.getAttribute('data-when-choice') === editor.when));
-      });
-      wrap.querySelector('[data-extra="who"]').hidden = editor.who === 'me';
-      wrap.querySelector('[data-extra="date"]').hidden = editor.when !== 'date';
-      wrap.querySelector('[data-extra="event"]').hidden = editor.when !== 'event';
-    }
-    wrap.oninput = function (e) { saveEditorField(e.target); };
-    wrap.onchange = function (e) { saveEditorField(e.target); };
-    wrap.onclick = function (e) {
-      var button = e.target.closest('button');
-      if (!button || !editor || !active || closing) return;
-      t = byId(editor.id);
-      if (!t || t.deleted) { finishEditor(false); return; }
-      var who = button.getAttribute('data-who'), when = button.getAttribute('data-when-choice');
-      var act = button.getAttribute('data-act');
-      if (who) {
-        editor.who = who; refreshChoices();
-        saveEditorField(wrap.querySelector('[data-field="whoName"]'));
-        if (who !== 'me') wrap.querySelector('[data-field="whoName"]').focus();
-      } else if (when) {
-        editor.when = when; refreshChoices();
-        if (when === 'date' || when === 'event') {
-          var field = wrap.querySelector('[data-field="' + (when === 'date' ? 'whenDate' : 'whenEvent') + '"]');
-          saveEditorField(field); field.focus();
-        } else changeTask(t, 'when', { kind: when });
-      } else if (act === 'close') finishEditor(true);
-      else if (act === 'make-task') {
-        finishEditor(true); changeTask(t, 'kind', 'task');
-      } else if (act === 'del') {
-        var saved = clone(t);
-        finishEditor(false);
-        t.deleted = true; touch(t);
-        toast('Deleted #' + t.id, function () { restoreTask(saved); });
-      }
-    };
-    wrap.onkeydown = function (e) {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishEditor(true); }
-      else if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
-        e.preventDefault(); e.stopPropagation(); saveEditorField(e.target);
-      }
-    };
-    refreshChoices();
-    wrap.querySelector('[data-field="' + (action === 'date' ? 'whenDate' : action === 'event' ? 'whenEvent' : 'title') + '"]').focus();
-  }
-  function saveEditorField(input) {
-    if (!editor || !input || !active || closing) return;
-    var field = input.getAttribute('data-field'), t = byId(editor.id), value = input.value;
-    if (!field || !t || t.deleted) return;
-    if (field === 'whoName') {
-      if (editor.who === 'me') changeTask(t, 'who', { kind: 'me' });
-      else if (value.trim()) changeTask(t, 'who', { kind: editor.who, name: value.trim() });
-    } else if (field === 'whenDate') {
-      if (editor.when === 'date' && value) changeTask(t, 'when', { kind: 'date', date: value });
-    } else if (field === 'whenEvent') {
-      if (editor.when === 'event' && value.trim()) changeTask(t, 'when', { kind: 'event', event: value.trim() });
-    } else changeTask(t, field, value);
-  }
-  function finishEditor(saveEdit) {
-    if (!editor) return;
-    if (saveEdit) saveEditorField(document.activeElement);
-    var id = editor.id;
-    editor = null;
-    delete ui.open[id];
-    focusId = id;
-    render();
-  }
-  function showSearch() {
-    finishEditor(true);
-    $('#searchTools').hidden = false;
-    $('#q').focus();
-  }
-  function closePanels() {
-    $('#moreMenu').hidden = true;
-    $('#moreButton').setAttribute('aria-expanded', 'false');
-    $('#helpPanel').hidden = true;
-  }
-  function toggleHelp() {
-    var show = $('#helpPanel').hidden;
-    closePanels();
-    $('#helpPanel').hidden = !show;
-  }
-  function keyboard(e) {
-    if (!active || closing || (' ' + document.body.className + ' ').indexOf(' auth-blocked ') !== -1) return;
-    var target = e.target;
-    if (target && (target.isContentEditable ||
-        target.closest('input,textarea,select,.inline-editor,[contenteditable]:not([contenteditable="false"])'))) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || $('dialog[open]')) return;
-    if (editor && e.key !== 'Escape') return;
-    if (e.key === '/') { e.preventDefault(); showSearch(); }
-    else if (e.key === '?') { e.preventDefault(); toggleHelp(); }
-    else if (e.key === 'Escape') { finishEditor(false); closePanels(); }
-    else if (e.key === 'j' || e.key === 'k' || e.key === 'Enter') {
-      var rows = Array.prototype.filter.call($('#list').querySelectorAll('li.task'), function (li) {
-        return li.getClientRects().length > 0;
-      });
-      if (!rows.length) return;
-      var index = -1;
-      rows.forEach(function (li, i) {
-        if (li.getAttribute('data-id') === String(focusId)) index = i;
-      });
-      if (e.key === 'Enter') {
-        if (index < 0) return;
-        openEditor(byId(focusId));
-      } else {
-        index = index < 0 ? (e.key === 'j' ? 0 : rows.length - 1) :
-          Math.max(0, Math.min(rows.length - 1, index + (e.key === 'j' ? 1 : -1)));
-        focusId = rows[index].getAttribute('data-id');
-        rows.forEach(function (li) { li.className = li.className.replace(/\s*focused/g, ''); });
-        rows[index].className += ' focused';
-        rows[index].scrollIntoView({ block: 'nearest' });
-      }
-      e.preventDefault();
-    }
-  }
-  document.addEventListener('keydown', keyboard);
-
-  /* ---------- authenticated lifecycle ---------- */
+  function render() { if (board && active && !closing) board.refresh(); }
 
   function clearPlaintext() {
     localStorage.removeItem(DOC_KEY);
     localStorage.removeItem(OLD_META_KEY);
     localStorage.removeItem(UI_KEY);
   }
+  // Keep the working document and the acknowledged baseline atomic without
+  // storing two copies of every task. A numeric entry refers to the identical
+  // working row. A differing or missing row keeps the full acknowledged record.
+  // Baseline order, schema, sections and arbitrary extra fields are preserved.
+  var packedByDoc = new WeakMap();
+  function packedBaseline() {
+    var cached = packedByDoc.get(doc);
+    if (cached && cached.base === meta.base) return cached.packed;
+    var current = taskMap(doc), index = Object.create(null);
+    var rows = meta.base.tasks.map(function (row, i) {
+      index[row.id] = i;
+      var live = current[row.id];
+      if (live && (JSON.stringify(live) === JSON.stringify(row) || equalValue(live, row)))
+        return row.id;
+      return row;
+    });
+    var packed = Object.assign({}, meta.base, { tasks: rows });
+    packedByDoc.set(doc, { base: meta.base, packed: packed, index: index });
+    return packed;
+  }
+  function detachBaselineRow(id) {
+    // All in-place board edits go through touch(). Changing document or
+    // baseline identity on sync automatically rebuilds the index instead.
+    var cached = packedByDoc.get(doc);
+    if (!cached || cached.base !== meta.base) return;
+    var index = cached.index[id];
+    if (index !== undefined) cached.packed.tasks[index] = meta.base.tasks[index];
+  }
+  function cachedSession() {
+    return {
+      repo: cfg.repo, path: cfg.path, branch: cfg.branch, doc: doc,
+      baselineFormat: 1, meta: Object.assign({}, meta, { base: packedBaseline() }),
+      inbox: legacy.inbox, inboxMeta: legacy.inboxMeta
+    };
+  }
   function snapshot() {
     var records = {};
-    records[DOC_KEY] = JSON.stringify({
-      repo: cfg.repo, path: cfg.path, branch: cfg.branch, doc: doc, meta: meta,
-      inbox: inbox, inboxMeta: inboxMeta, view: collapseState()
-    });
+    records[DOC_KEY] = JSON.stringify(cachedSession());
     return records;
+  }
+  function unpackSession(records) {
+    var stored = JSON.parse(records[DOC_KEY]);
+    var working = validateDoc(stored.doc || stored);
+    var saved = stored.meta || freshMeta();
+    if (!stored.doc && records[OLD_META_KEY]) {
+      saved.lastSync = JSON.parse(records[OLD_META_KEY]).lastSync || 0;
+    }
+    if (stored.doc && stored.baselineFormat !== undefined) {
+      if (stored.baselineFormat !== 1 || !saved.base || !Array.isArray(saved.base.tasks))
+        throw new Error('Invalid task baseline');
+      var current = taskMap(working);
+      saved.base.tasks = saved.base.tasks.map(function (row) {
+        if (typeof row !== 'number') return row;
+        if (!current[row]) throw new Error('Missing task baseline reference');
+        // Never share mutable task objects between editable state and baseline.
+        return clone(current[row]);
+      });
+    }
+    saved.base = saved.base ? validateDoc(saved.base) : emptyDoc();
+    return {
+      doc: working, meta: saved,
+      legacy: { inbox: stored.inbox, inboxMeta: stored.inboxMeta }
+    };
   }
   function restore(records) {
     if (!records || !records[DOC_KEY]) return;
-    var stored = JSON.parse(records[DOC_KEY]);
-    if (stored.doc) {
-      doc = validateDoc(stored.doc);
-      meta = stored.meta || freshMeta();
-      inbox = stored.inbox ? validateInbox(stored.inbox) : emptyInbox();
-      inboxMeta = stored.inboxMeta || freshInboxMeta();
-      inboxMeta.base = validateInbox(inboxMeta.base || emptyInbox());
-      inboxMeta.undos = inboxMeta.undos || {};
-      inboxMeta.removed = inboxMeta.removed || {};
-      if (stored.view) {
-        ui.datesCollapsed = stored.view.datesCollapsed !== false;
-        ui.eventsCollapsed = stored.view.eventsCollapsed !== false;
-        ui.collapsedTriggers = stored.view.collapsedTriggers || {};
-      }
-    } else {
-      doc = validateDoc(stored);
-      var oldMeta = records[OLD_META_KEY] ? JSON.parse(records[OLD_META_KEY]) : {};
-      meta = freshMeta();
-      meta.sha = oldMeta.sha || null;
-      meta.lastSync = oldMeta.lastSync || 0;
-    }
-    meta.base = meta.base ? validateDoc(meta.base) : emptyDoc();
+    var session = unpackSession(records);
+    doc = session.doc;
+    meta = session.meta;
+    legacy = session.legacy;
+    // Older caches could record a new baseline with a stale SHA after a malformed
+    // PUT response. Only trust pairs verified in the current session.
+    meta.sha = null;
     updateDirty();
   }
   function prepare() {
@@ -1744,7 +912,7 @@
     };
     doc = emptyDoc();
     meta = freshMeta();
-    inbox = emptyInbox(); inboxMeta = freshInboxMeta();
+    legacy = {};
     ui = freshUi();
     try {
       restore(records);
@@ -1752,7 +920,7 @@
       delete cfg.token;
       doc = emptyDoc();
       meta = freshMeta();
-      inbox = emptyInbox(); inboxMeta = freshInboxMeta();
+      legacy = {};
       throw new Error('Offline task edits could not be restored. The encrypted cache is preserved.');
     }
     controller = new AbortController();
@@ -1792,13 +960,13 @@
     return lockPromise;
   }
   async function finishLock() {
-    finishEditor(true);
+
     closing = true;
     $('#app').inert = true;
     clearTimeout(pollTimer);
     clearTimeout(debounce);
     clearTimeout(relativeTimer);
-    resetDrag();
+
     persist();
     var timer;
     try {
@@ -1821,8 +989,9 @@
         if (cacheUnavailable) {
           var recovered = await cache.loadPending(scope());
           if (recovered && recovered[DOC_KEY]) {
-            var saved = JSON.parse(recovered[DOC_KEY]);
-            doc = merge(validateDoc(saved.doc || saved), doc);
+            var saved = unpackSession(recovered);
+            doc = merge(saved.doc, doc, saved.meta.base);
+            legacy = saved.legacy;
             updateDirty();
             persist();
           }
@@ -1853,13 +1022,14 @@
     delete cfg.token;
     doc = emptyDoc();
     meta = freshMeta();
-    inbox = emptyInbox(); inboxMeta = freshInboxMeta();
+    legacy = {};
     document.title = 'Tasks';
     ui = freshUi();
-    focusId = null;
+
     storageError = '';
     clearTimeout(toast.timer);
-    swallowClick = false;
+    if (board) board.destroy();
+    board = null;
     $('#app').innerHTML = '';
     $('#app').inert = false;
   }
@@ -1870,17 +1040,8 @@
     doc = stored && stored.doc ? validateDoc(stored.doc) : validateDoc(window.TasksDemoFixtures());
     meta = freshMeta();
     meta.base = clone(doc);
-    inbox = emptyInbox();
-    inboxMeta = freshInboxMeta();
+    legacy = {};
     ui = freshUi();
-    var savedUi = load(UI_KEY, {});
-    ui.query = savedUi.query || '';
-    ui.roomFilter = savedUi.roomFilter || '';
-    ui.tab = /^(tasks|ideas|done)$/.test(savedUi.tab) ? savedUi.tab : 'tasks';
-    ui.datesCollapsed = savedUi.datesCollapsed !== false;
-    ui.eventsCollapsed = savedUi.eventsCollapsed !== false;
-    ui.ownerFilter = /^(all|me|chase|waiting|stale)$/.test(savedUi.ownerFilter) ? savedUi.ownerFilter : 'all';
-    ui.collapsedTriggers = savedUi.collapsedTriggers || {};
     active = true;
     cfg.repo = 'demo/fictional'; cfg.path = 'tasks.json'; cfg.branch = 'local';
     try { save(CFG_KEY, { deviceId: cfg.deviceId }); } catch (ignore) {}
@@ -1891,14 +1052,14 @@
     renderShell(); render(); persist(); sync();
   }
   function resetDemo() {
-    var previous = clone(doc), previousInbox = clone(inbox), previousInboxMeta = clone(inboxMeta);
-    finishEditor(false);
+    var previous = clone(doc);
+
     doc = validateDoc(window.TasksDemoFixtures());
-    inbox = emptyInbox(); inboxMeta = freshInboxMeta();
-    ui = freshUi(); focusId = null;
+    legacy = {};
+    ui = freshUi();
     persist(); renderShell(); render(); sync();
     toast('Demo reset', function () {
-      doc = previous; inbox = previousInbox; inboxMeta = previousInboxMeta;
+      doc = previous;
       persist(); render();
     });
   }
@@ -1906,12 +1067,7 @@
   window.__tasks = {
     sync: sync,
     state: function () {
-      return clone({ doc: doc, meta: meta, inbox: inbox, inboxMeta: inboxMeta, ui: ui, active: active });
-    }
-  };
-  window.__tasksDrag = {
-    active: function () {
-      return !!drag.active;
+      return clone({ doc: doc, meta: meta, ui: ui, active: active });
     }
   };
 })();

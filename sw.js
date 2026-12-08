@@ -1,12 +1,14 @@
 /* Cache only explicitly allowlisted public shell resources. */
-var CACHE = 'tasks-shell-v18';
+var CACHE = 'tasks-shell-v19';
 var PREFIX = 'tasks-shell-';
 var ROOT = new URL('./', self.location.href);
 var SHELL = [
   './index.html',
-  './styles.css?v=18',
-  './app.js?v=18',
-  './demo-fixtures.js?v=18',
+  './styles.css?v=19',
+  './board-model.js?v=19',
+  './board-ui.js?v=19',
+  './app.js?v=19',
+  './demo-fixtures.js?v=19',
   './auth/boot.js',
   './auth/auth.js',
   './auth/vault.js',
