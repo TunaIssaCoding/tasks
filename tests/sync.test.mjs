@@ -43,7 +43,7 @@ function harness(remote = board(task(5000))) {
   };
   const ctx = {
     window: { location: { hash: '' }, addEventListener() {}, crypto: globalThis.crypto },
-    Element: class {}, AbortController, atob, btoa, navigator: { onLine: true },
+    Element: class {}, AbortController, URLSearchParams, atob, btoa, navigator: { onLine: true },
     document: {
       body: { className: '' },
       querySelector: selector => selector === '#app' ? app : null,
@@ -242,6 +242,39 @@ test('independent lifecycle and delivery updates survive in either order', () =>
       assert.equal(result.updatedAt, Math.max(date, 40));
     }
   }
+});
+
+test('a concurrent collector deadline and delegation keep their distinct dates', () => {
+  const h = harness();
+  const base = board(task(5000, {who:{kind:'me'}, when:{kind:'next'}}));
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  Object.assign(local.tasks[0], {who:{kind:'waiting',name:'Operations'},
+    when:{kind:'date',date:'2026-12-20'}, whenManual:true, updatedAt:30});
+  Object.assign(remote.tasks[0], {dueDate:'2026-12-19', requirements:['Include a revised quote'], updatedAt:40});
+  const result = h.merge(local,remote,base).tasks[0];
+  assert.equal(result.who.name,'Operations');
+  assert.equal(result.when.date,'2026-12-20');
+  assert.equal(result.dueDate,'2026-12-19');
+  assert.equal(result.requirements[0],'Include a revised quote');
+});
+
+test('accepting closure requires evidence and rejects a stale proposal', async () => {
+  const h = harness();
+  await h.start();
+  const version = h.state().doc.tasks[0].updatedAt;
+  h.resolveTask(5000,'done',{version,evidence:'  '});
+  h.edit(5000,{requirements:['Deliver both drafts']});
+  h.resolveTask(5000,'done',{version,evidence:'One draft was received.'});
+  assert.equal(h.state().doc.tasks[0].done,false);
+  h.resolveTask(5000,'done',{version:h.state().doc.tasks[0].updatedAt,evidence:'Both drafts were received.'});
+  await h.sync();
+  assert.equal(h.remote.tasks[0].done,true);
+  assert.equal(h.remote.tasks[0].closureEvidence,'Both drafts were received.');
+  h.resolveTask(5000,'restore');
+  await h.sync();
+  assert.equal(h.remote.tasks[0].done,false);
+  assert.equal(h.remote.tasks[0].closureEvidence,undefined);
 });
 
 test('competing resolutions are atomic, using timestamp, device and finally remote order', () => {

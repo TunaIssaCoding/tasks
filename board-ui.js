@@ -39,6 +39,8 @@
   window.mountBoard = function (root, api) {
     let tab = 'mine', query = '', showDeleted = false, timer, selected = null, limits = {}, oldest = false;
     let rows = [], byId = new Map(), lastHtml = '', lastDay = '', nextChange = 0;
+    const reviewed = new Set();
+    let reviewId, reviewVersion, proposal, reviewing = false;
     // Local actions touch one record. Reuse other descriptions until a date
     // boundary, a new version, or a remote replacement invalidates them.
     const projections = new WeakMap();
@@ -51,13 +53,15 @@
         <div class="tools">${tool('search','Search tasks (/)','search')}${tool('add','Add a task','plus')}
           <button class="tool" id="more" data-do="menu" aria-label="Board options" aria-expanded="false" aria-controls="options">${icon('dots')}</button>
           <div id="options" hidden>
-            <button id="sync" data-do="sync" title="Sync now"></button>
+            <button id="sync" data-do="sync" title="${api.local ? 'Retry browser save' : 'Sync now'}"></button>
             <button data-do="help">How it works</button><button data-tasks-settings>Settings</button>
-            ${api.demo ? '<button data-do="reset">Reset demo</button><a href="./">Leave demo</a>' : '<button data-tasks-lock>Lock</button>'}
+            ${api.demo ? '<button data-do="reset">Reset demo</button><a href="./?board=vault">Leave demo</a>' :
+              api.local ? '<a href="./?board=vault">Open vault board</a>' : '<button data-tasks-lock>Lock</button>'}
           </div>
         </div>
       </header>
-      ${api.demo ? '<div class="demo">Demo · Fictional tasks <a href="./">Open my board</a></div>' : ''}
+      ${api.demo ? '<div class="demo">Demo · Fictional tasks <a href="./?board=vault">Open vault board</a></div>' :
+        api.local ? '<div class="demo">Local board · Only in this browser</div>' : ''}
       <button id="warning" data-do="sync" hidden></button>
       <nav aria-label="Task lists">${Object.entries(tabs).map(([key,[label]]) => '<button data-tab="'+key+'">'+label+'<span></span></button>').join('')}</nav>
       <div id="find" hidden><input type="search" id="q" autocomplete="off" placeholder="Search actions, people and requirements" aria-label="Search across lists">${tool('clear','Close search','close')}</div>
@@ -126,12 +130,8 @@
         labels.follow = 'Follow up';
         if (keys.includes('ready')) keys.splice(keys.indexOf('ready')+1,0,'follow');
       }
-      if (!terms.length && tab === 'mine' && staleCount >= 3) {
-        const triageItems = [...groups.urgent.filter(r=>r.stale), ...groups.stale, ...(groups.follow||[])];
-        const first = triageItems[0];
-        if (first) {
-          html += `<details class="triage-bar"><summary><span>${staleCount} tasks open 48h+ · review when ready</span></summary><div class="triage-body" data-id="${first.id}"><p class="triage-title">${esc(first.title)}</p><p class="triage-meta">${esc(first.owner)}${first.when ? ' · ' + esc(first.when) : ''}</p><div class="triage-actions"><button data-do="done">Mark done</button><button data-do="obsolete">Mark obsolete</button><button data-do="open">Open details</button></div></div></details>`;
-        }
+      if (!terms.length && tab === 'mine' && staleCount) {
+        html += `<div class="triage-bar"><button class="subtle" data-do="triage">Review 48h+ promises</button></div>`;
       }
       for (const k of keys) {
         if (k === 'deleted' && !showDeleted) continue;
@@ -156,6 +156,7 @@
       const focus = document.activeElement, id = focus?.closest('[data-id]')?.dataset.id;
       list.innerHTML = lastHtml = html;
       if (id) ($('[data-id="'+id+'"] [data-do="'+focus.dataset.do+'"]') || list).focus({preventScroll:true});
+      else if (focus?.dataset.do === 'triage') ($('[data-do="triage"]') || list).focus({preventScroll:true});
     }
     function refresh() {
       const now = Date.now(), midnight = new Date(now);
@@ -169,7 +170,7 @@
           r = hit.row;
         } else {
           r = model.describe(t,now);
-          r.deadline = Date.parse(t.dueDate) || Infinity;
+          r.deadline = r.due || Infinity;
           r.search = words([r.title,r.detail,r.owner,r.recipient,r.when,headings[r.group]].join(' '));
           projections.set(t,{row:r,version:t.updatedAt,day:lastDay,until:r.staleAt>now?r.staleAt:Infinity});
         }
@@ -188,8 +189,9 @@
     }
     function resume() { if (Date.now() >= nextChange || new Date().toDateString() !== lastDay) refresh(); }
     function dialog(title,body) {
-      sheet.innerHTML = '<div class="sheet-head"><h2 id="sheet-title">'+esc(title)+'</h2>'+tool('dismiss','Close','close')+'</div>'+body;
+      sheet.innerHTML = '<div class="sheet-head"><h2 id="sheet-title" tabindex="-1">'+esc(title)+'</h2>'+tool('dismiss','Close','close')+'</div>'+body;
       if (!sheet.open) sheet.showModal();
+      (sheet.querySelector('[autofocus]') || $('#sheet-title')).focus({preventScroll:true});
     }
     function showTask(r) {
       selected = r.id;
@@ -198,8 +200,9 @@
       dialog(r.title,(r.detail?'<p class="brief">'+linked(r.detail)+'</p>':'')+
         (r.title.match(/https?:\/\//i)?'<p>'+linked(r.title.match(/https?:\/\/\S+/ig).join('\n'))+'</p>':'')+
         '<dl>'+facts.filter(([,v])=>v).map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
-        '<div class="decisions">'+(closed(r)?'<button class="primary" data-do="restore">Restore task</button>':
-        '<button class="primary" data-do="done">Mark done</button><button data-do="obsolete">Mark obsolete</button>')+
+        '<div class="decisions">'+(closed(r)?'<button class="primary" data-do="restore">Restore task</button>'+
+          (api.task(r.id).closureEvidence ? '<button data-do="closure-evidence">Review closure evidence</button>' : ''):
+        '<button class="primary" data-do="done">Mark done</button><button data-do="obsolete">Mark obsolete</button><button data-do="propose">Propose closure</button>')+
         (r.group==='deleted'?'':'<button class="danger" data-do="delete">Delete</button>')+'</div>');
     }
     function decide(id, action) {
@@ -210,17 +213,132 @@
       const dest = other && $('[data-id="'+other.dataset.id+'"] .summary');
       (dest || list).focus({preventScroll:true});
     }
-    listen(sheet,'close',()=>{if (!sheet.open) {selected=null;sheet.innerHTML='';delete sheet.dataset.version;}});
+    function triage() {
+      selected = null;
+      const r = rows.find(row=>row.stale && row.group==='urgent' && !reviewed.has(row.id)) ||
+        rows.find(row=>row.stale && !reviewed.has(row.id));
+      if (!r) {
+        dialog('Review complete','<p>No more 48h+ promises in this review. Kept promises and genuine deadlines are still on the board.</p>');
+        return;
+      }
+      reviewId = r.id;
+      reviewVersion = api.task(r.id).updatedAt;
+      dialog(r.title, '<p class="review-meta">'+esc([r.owner,r.when].filter(Boolean).join(' · '))+'</p>'+
+        (r.detail ? '<p class="brief">'+linked(r.detail)+'</p>' : '')+
+        '<div class="decisions"><button data-do="keep">Keep in My move</button><button data-do="defer">Defer</button>'+
+        '<button data-do="waiting">Waiting / delegate</button><button data-do="triage-obsolete">Mark obsolete</button></div>');
+    }
+    function finishTriage(action, date, name) {
+      if (api.task(reviewId)?.updatedAt === reviewVersion && byId.get(reviewId)?.stale) {
+        reviewed.add(reviewId);
+        if (action === 'obsolete') api.resolve(reviewId, action);
+        if (action === 'waiting' || action === 'defer') api.reschedule(reviewId,action,date,name);
+      }
+      triage();
+    }
+    function triageForm(action) {
+      const waiting = action === 'waiting', r = byId.get(reviewId);
+      if (!r) return triage();
+      const next = new Date();
+      next.setDate(next.getDate()+1);
+      const min = [next.getFullYear(),next.getMonth()+1,next.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+      dialog(waiting?'Waiting / delegate':'Defer', '<p>'+esc(r.title)+'</p>'+
+        '<p class="review-meta">This changes the board only. No message is sent. Any deadline stays in place.</p>'+
+        `<form data-form="${action}">`+(waiting?'<label>Who owns the next move?<input name="owner" required maxlength="120" autofocus></label>':'')+
+        `<label>${waiting?'Recheck date (optional)':'Return to My move on'}<input type="date" name="date" min="${min}" ${waiting?'':'required autofocus'}></label>`+
+        '<div class="decisions"><button class="primary">Save and continue</button><button type="button" data-do="triage-back">Back</button></div></form>');
+    }
+    function propose(r) {
+      selected = null;
+      proposal = {id:r.id,version:api.task(r.id).updatedAt, title:r.title};
+      dialog('Propose closure','<p>'+esc(r.title)+'</p><p class="review-meta">Record what actually happened: for example, a confirmed delivery or a decision that this is no longer needed. The task stays open until you accept.</p>'+
+        '<form data-form="propose"><label>Outcome<select name="outcome"><option value="done">Completed</option><option value="obsolete">Obsolete</option></select></label>'+
+        '<label>What confirms this?<textarea name="evidence" required maxlength="1000" rows="3" autofocus></textarea></label>'+
+        '<button class="primary">Review proposal</button></form>');
+    }
+    function capture(draft) {
+      selected = null;
+      dialog(draft ? 'Review reading draft' : 'New task',
+        (draft ? '<p class="review-meta">Edit this into a promise, then save if you want to keep it.</p>' : '')+
+        '<form data-form="capture" autocomplete="off"><label>What will you deliver?<input name="actionText" required autofocus></label>'+
+        (draft ? '<label>Public article URL (optional)<input type="url" name="source"></label>' : '')+
+        '<label>Deliver to (optional)<input name="recipient"></label><label>Requirements (optional)<textarea name="requirements" rows="3"></textarea></label>'+
+        '<p class="review-meta" data-readiness></p><button class="primary">'+(draft?'Save task':'Add task')+'</button></form>');
+      const form = sheet.querySelector('form');
+      if (draft) {
+        form.elements.actionText.value = draft.title;
+        form.elements.source.value = draft.source;
+      }
+      readiness(form);
+    }
+    function readiness(form) {
+      const {actionText,recipient,requirements} = form.elements;
+      const status = form.querySelector('[data-readiness]');
+      const text = model.captureReadiness(actionText.value,recipient.value,requirements.value);
+      if (status.textContent !== text) status.textContent = text;
+    }
+    function offerDraft() {
+      if (document.body.classList.contains('auth-blocked') || document.querySelector('dialog[open]')) return;
+      const draft = model.readingDraft(location.hash);
+      if (!draft) return;
+      const hash = api.demo ? '#demo' : api.local ? '#local' : '';
+      history.replaceState(history.state,'',location.pathname+location.search+hash);
+      capture(draft);
+    }
+    listen(sheet,'close',()=>{
+      if (sheet.open) return;
+      selected=null;proposal=null;sheet.innerHTML='';delete sheet.dataset.version;
+      if (reviewing) {
+        reviewing = false;
+        ($('[data-do="triage"]') || list).focus({preventScroll:true});
+      }
+    });
+    listen(document,'close',()=>queueMicrotask(()=>{if (!events.signal.aborted) offerDraft();}),true);
     listen(sheet,'click',e=>{
       const b = sheet.getBoundingClientRect();
       if (e.target===sheet && (e.clientX<b.left || e.clientX>b.right || e.clientY<b.top || e.clientY>b.bottom)) sheet.close();
     });
     listen(input,'input',()=>{query=input.value;limits={};paint();});
+    listen(root,'input',e=>{
+      const form = e.target.form;
+      if (form?.dataset.form !== 'capture') return;
+      form.elements.source?.setCustomValidity('');
+      form.elements.actionText.setCustomValidity('');
+      readiness(form);
+    });
     listen(root,'submit',e=>{
       e.preventDefault();
-      const form = e.target;
-      if (!form.elements.actionText.value.trim()) return;
-      const task = [form.elements.actionText,form.elements.recipient,form.elements.requirements].map(el=>el.value.trim());
+      const form = e.target, {elements} = form;
+      const kind = form.dataset.form;
+      if (kind === 'propose') {
+        const evidence = elements.evidence.value.trim();
+        if (!evidence) return elements.evidence.focus();
+        proposal = {...proposal,action:elements.outcome.value,evidence};
+        dialog('Confirm closure proposal','<p>'+esc(proposal.title)+'</p><p>Proposed outcome: '+(proposal.action==='done'?'Completed':'Obsolete')+
+          '</p><p class="brief">'+esc(evidence)+'</p><p class="review-meta">Accepting records this evidence on the task. No message is sent.</p>'+
+          '<div class="decisions"><button class="primary" data-do="accept-proposal">Accept closure</button><button data-do="dismiss">Cancel</button></div>');
+        return;
+      }
+      if (kind === 'waiting' || kind === 'defer') {
+        const name = elements.owner?.value.trim();
+        if (kind === 'waiting' && !name) return elements.owner.focus();
+        return finishTriage(kind,elements.date.value,name);
+      }
+      if (kind !== 'capture') return;
+      const task = [elements.actionText,elements.recipient,elements.requirements].map(el=>el.value.trim());
+      if (!task[0]) {
+        elements.actionText.setCustomValidity('Name the action before saving.');
+        return elements.actionText.reportValidity();
+      }
+      const source = elements.source?.value.trim();
+      if (source) {
+        const url = model.articleSource(source);
+        if (!url) {
+          elements.source.setCustomValidity('Enter a public HTTP(S) article URL or leave this blank.');
+          return elements.source.reportValidity();
+        }
+        task[2] = [task[2],url].filter(Boolean).join('\n');
+      }
       sheet.close();tab='mine';search(false);
       const added = api.add(...task);
       if (added) {
@@ -239,6 +357,21 @@
       const id = btn.closest('[data-id]') ? Number(btn.closest('[data-id]').dataset.id) : selected;
       if (['done','obsolete','delete','restore'].includes(cmd) && byId.has(id)) return decide(id,cmd);
       if (cmd==='open') showTask(byId.get(id));
+      if (cmd==='propose') propose(byId.get(id));
+      if (cmd==='accept-proposal') {
+        if (api.resolve(proposal.id,proposal.action,proposal)) {
+          sheet.close();
+          list.focus({preventScroll:true});
+        } else dialog('Task changed','<p>This proposal was not applied. Reopen the current task before proposing closure again.</p>');
+      }
+      if (cmd==='closure-evidence') {
+        selected = null;
+        dialog('Closure evidence','<p class="brief">'+esc(api.task(id).closureEvidence)+'</p>');
+      }
+      if (cmd==='triage') {reviewed.clear();reviewing=true;triage();}
+      if (cmd==='triage-back') triage();
+      if (cmd==='keep' || cmd==='triage-obsolete') finishTriage(cmd==='keep'?'keep':'obsolete');
+      if (cmd==='defer' || cmd==='waiting') triageForm(cmd);
       if (cmd==='dismiss') sheet.close();
       if (cmd==='menu') menu($('#options').hidden);
       if (cmd==='search') search(true);
@@ -254,8 +387,8 @@
       if (cmd==='deleted') {showDeleted=!showDeleted;paint();($('.deleted .summary') || $('[data-do=deleted]'))?.focus();}
       if (cmd==='sync') api.sync();
       if (cmd==='reset') api.reset();
-      if (cmd==='add' || cmd==='help') selected=null;
-      if (cmd==='add') dialog('New task','<form autocomplete="off"><label>What will you deliver?<input name="actionText" required autofocus></label><label>Deliver to (optional)<input name="recipient"></label><label>Requirements (optional)<textarea name="requirements" rows="3"></textarea></label><button class="primary">Add task</button></form>');
+      if (cmd==='help') selected=null;
+      if (cmd==='add') capture(null);
       if (cmd==='help') dialog('How it works','<p>My move includes your work and people you need to follow up with. You own the task unless another owner is named in its brief.</p><p>Real deadlines come first. Open 48h+ flags work that still needs you two days after logging. The reminder appears here and in the tab count. Waiting and scheduled work stay separate.</p><p>Check a circle to finish. Open a task for links, or mark it obsolete if it no longer matters. Delete mistaken entries. History lets you restore all three.</p><p>Use / to search, J and K to move, Enter to open, and Esc to close.</p>');
     });
     listen(document,'keydown',e=>{
@@ -276,6 +409,9 @@
     listen(document,'visibilitychange',resume);
     listen(window,'focus',resume);
     listen(window,'pageshow',resume);
+    listen(window,'hashchange',offerDraft);
+    listen(document,'tasks-unlocked',offerDraft);
+    queueMicrotask(() => { if (!events.signal.aborted) offerDraft(); });
     return {refresh,destroy() {
       clearTimeout(timer);events.abort();status.disconnect();
       if (sheet.open) sheet.close();

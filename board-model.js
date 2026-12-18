@@ -207,9 +207,9 @@
     else if (t.deleted) group = 'deleted';
     else if (t.done) group = 'done';
     else if (t.kind === 'idea' || (!t.kind && t.section === 'ideas')) group = 'ideas';
+    else if (due && due <= today) group = 'urgent';
     else if (who.kind === 'waiting' && !recheck) group = 'waiting';
     else if (held) group = 'scheduled';
-    else if (due && due <= today) group = 'urgent';
     else if (staleAt && nowMs >= staleAt) group = 'stale';
     else group = plan.kind === 'later' && !due ? 'scheduled' : 'ready';
 
@@ -241,13 +241,51 @@
     const display = copy(t);
     if (followUp) display.title = followUpTitle(display.title, contact);
     return {id: t.id, ...display, owner, followUp, recipient: join(t.recipient), when: labels.join(' · '),
-      stale, group, rank, logged, staleAt, doneAt};
+      stale, group, rank, logged, staleAt, doneAt, due};
   }
 
   function compare(a, b) {
     return (a.rank - b.rank) || ((a.logged || LAST) - (b.logged || LAST)) || (a.id - b.id);
   }
 
-  if (typeof window !== 'undefined') window.BoardModel = {describe, compare};
-  if (typeof module !== 'undefined') module.exports = {describe, compare};
+  function articleSource(value) {
+    if (!value || value.length > 2048 || /[\s\\\u0000-\u001f\u007f]/.test(value) || !/^https?:\/\//i.test(value)) return '';
+    try {
+      const url = new URL(value);
+      // A receiver cannot attest that a page is public. Reject credentials
+      // and obvious intranet URLs without fetching anything.
+      const host = url.hostname.replace(/\.$/, '');
+      if (url.username || url.password || !host.includes('.') ||
+          /^(?:\d+\.){3}\d+$/.test(host) || /\.(?:localhost|local|internal|test|invalid)$/.test(host)) return '';
+      return url.href;
+    } catch { return ''; }
+  }
+
+  function readingDraft(hash) {
+    if (hash === '#new') return {title:'', source:''};
+    if (!hash.startsWith('#new?') || hash.length > 12000) return null;
+    const values = new Map();
+    try {
+      for (const pair of hash.slice(5).split('&')) {
+        const match = /^(title|source)=([^&]*)$/.exec(pair);
+        if (!match || values.has(match[1])) return null;
+        values.set(match[1], decodeURIComponent(match[2].replace(/\+/g, ' ')));
+      }
+    } catch { return null; }
+    const title = clean(values.get('title'));
+    if (!title || title.length > 500) return null;
+    return {title, source:articleSource(values.get('source'))};
+  }
+
+  function captureReadiness(action, recipient, requirements) {
+    if (!clean(action)) return 'Name the action before saving.';
+    if (!clean(recipient) && !clean(requirements)) return 'Ready to save. Add a recipient or requirements only if they matter.';
+    if (!clean(recipient)) return 'Ready to save. If someone is expecting this, name them.';
+    if (!clean(requirements)) return 'Ready to save. If anything is needed for delivery, note it.';
+    return 'Ready to save.';
+  }
+
+  const model = {describe, compare, readingDraft, articleSource, captureReadiness};
+  if (typeof window !== 'undefined') window.BoardModel = model;
+  if (typeof module !== 'undefined') module.exports = model;
 })();

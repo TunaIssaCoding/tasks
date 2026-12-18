@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="auth/lock.css">
-<link rel="stylesheet" href="styles.css?v=19">
+<link rel="stylesheet" href="styles.css?v=20">
 <title>Tasks</title>
 </head>
 <body class="auth-blocked">
@@ -83,6 +83,10 @@
 <div id="auth-notice" role="status" hidden></div>
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <header class="dialog-header"><div><span class="section-eyebrow">YOUR DATA, YOUR REPOSITORY</span><h2 id="settings-title">Settings</h2></div><button type="button" id="settings-close" aria-label="Close settings">Close</button></header>
+  <section id="local-settings" hidden>
+    <h3>Local board</h3>
+    <p>Tasks stay in this browser without an account or token. They are not encrypted by Tasks, backed up, or shared across devices. Clearing this site's browser data removes them.</p>
+  </section>
   <section id="demo-settings" hidden>
     <h3>Local demo</h3>
     <p>Fictional tasks and edits stay in this browser, separate from your private board. No vault, account, token, or connection is used. Use Reset demo in the menu to restore the sample tasks.</p>
@@ -123,10 +127,10 @@
     <p id="connection-result" role="alert"></p>
   </details>
 </dialog>
-<script src="demo-fixtures.js?v=19"></script>
-<script src="board-model.js?v=19"></script>
-<script src="board-ui.js?v=19"></script>
-<script src="app.js?v=19"></script>
-<script type="module" src="auth/boot.js"></script>
+<script src="demo-fixtures.js?v=20"></script>
+<script src="board-model.js?v=20"></script>
+<script src="board-ui.js?v=20"></script>
+<script src="app.js?v=20"></script>
+<script type="module" src="auth/boot.js?v=20"></script>
 </body>
 </html>

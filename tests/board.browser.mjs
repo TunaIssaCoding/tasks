@@ -154,6 +154,104 @@ async function clockBoundary(page) {
   assert.match(await page.title(), /^\(\d+\)/);
 }
 
+async function reviewPromises(page) {
+  await page.goto(demo.href);
+  const review = button(page,'Review 48h+ promises');
+  const sheet = page.getByRole('dialog');
+  const budget = 'Approve the workshop budget';
+  const volume = 'Ask Mira to confirm the order volume';
+  await review.focus();
+  await page.keyboard.press('Enter');
+  await visible(sheet.getByRole('heading',{name:budget}));
+  await hidden(sheet.getByRole('heading',{name:volume}));
+  await button(sheet,'Keep in My move').click();
+  await visible(sheet.getByRole('heading',{name:volume}));
+  await button(sheet,'Waiting / delegate').click();
+  await sheet.getByLabel('Who owns the next move?').fill('Operations');
+  await button(sheet,'Save and continue').click();
+  await visible(sheet.getByRole('heading',{name:'Review complete'}));
+  await page.keyboard.press('Escape');
+  await hidden(sheet);
+  await page.waitForFunction(()=>document.activeElement?.dataset.do==='triage');
+  await visible(group(page,'urgent',brief));
+  await visible(group(page,'stale',budget));
+  await page.locator('[data-tab=waiting]').click();
+  await visible(group(page,'waiting',volume));
+  assert.match(await group(page,'waiting',volume).innerText(),/Operations/);
+
+  await page.locator('[data-tab=mine]').click();
+  await review.click();
+  await button(sheet,'Defer').click();
+  const wake = sheet.getByLabel('Return to My move on');
+  await wake.fill(await wake.getAttribute('min'));
+  await button(sheet,'Save and continue').click();
+  await page.keyboard.press('Escape');
+  await visible(group(page,'urgent',brief));
+  await page.locator('[data-tab=later]').click();
+  await visible(group(page,'scheduled',budget));
+  const destination = new URL(demo);
+  destination.hash = 'new?title=Read%20the%20sample%20paper';
+  await page.goto(destination.href);
+  await visible(sheet.getByRole('heading',{name:'Review reading draft'}));
+  await button(sheet,'Close').click();
+  assert.equal(new URL(page.url()).hash,'#demo');
+}
+
+async function localReadingAndClosure(page) {
+  const destination = new URL(demo);
+  destination.searchParams.set('board','local');
+  destination.hash = 'new?title=Fictional%20article&source=https%3A%2F%2Fexample.com%2Farticle';
+  const outbound = [];
+  const reject = r=>{
+    outbound.push(r.request().url());
+    return r.abort();
+  };
+  await page.route('https://api.github.com/**',reject);
+  await page.route('**/vault.json',reject);
+  await page.goto(destination.href);
+  const sheet = page.getByRole('dialog');
+  await visible(sheet.getByRole('heading',{name:'Review reading draft'}));
+  assert.equal(await sheet.getByLabel('What will you deliver?').inputValue(),'Fictional article');
+  assert.equal(await page.locator('#list li').count(),0);
+  await button(sheet,'Close').click();
+  await page.reload();
+  await visible(page.getByText('Nothing needs your attention right now.'));
+  assert.equal(await sheet.count(),0);
+
+  await page.goto(destination.href);
+  await visible(sheet.getByRole('heading',{name:'Review reading draft'}));
+  const title = 'Review the fictional article';
+  await sheet.getByLabel('What will you deliver?').fill(title);
+  await button(sheet,'Save task').click();
+  await page.reload();
+  const entry = row(page,title);
+  await visible(entry);
+  await entry.locator('.summary').click();
+  assert.equal(await sheet.getByRole('link').getAttribute('href'),'https://example.com/article');
+  const evidence = 'Studio confirmed receipt on Friday.';
+  const draftProposal = async () => {
+    await button(sheet,'Propose closure').click();
+    await sheet.getByLabel('What confirms this?').fill(evidence);
+    await button(sheet,'Review proposal').click();
+    await visible(sheet.getByRole('heading',{name:'Confirm closure proposal'}));
+    assert.equal(await page.evaluate(()=>window.__tasks.state().doc.tasks[0].done),false);
+  };
+  await draftProposal();
+  await button(sheet,'Cancel').click();
+  await visible(entry);
+  await entry.locator('.summary').click();
+  await draftProposal();
+  await button(sheet,'Accept closure').click();
+  await hidden(entry);
+  await page.reload();
+  await page.locator('[data-tab=history]').click();
+  await group(page,'done',title).locator('.summary').click();
+  assert.doesNotMatch(await sheet.innerText(),/confirmed receipt/);
+  await button(sheet,'Review closure evidence').click();
+  await visible(sheet.getByText(evidence));
+  assert.deepEqual(outbound,[]);
+}
+
 for (const engine of engines) {
   const browser = await engine.launch();
   try {
@@ -176,6 +274,13 @@ for (const engine of engines) {
     page.setDefaultTimeout(6500);
     await clockBoundary(page);
     console.log(engine.name(), 'midnight and 48-hour reminders passed');
+    await page.context().close();
+    for (const scenario of [reviewPromises,localReadingAndClosure]) {
+      const fixture = await browser.newPage({timezoneId:'Europe/London', serviceWorkers:'block'});
+      fixture.setDefaultTimeout(6500);
+      await scenario(fixture);
+      await fixture.context().close();
+    }
   } finally {
     await browser.close();
   }

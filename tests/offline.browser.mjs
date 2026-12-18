@@ -7,7 +7,7 @@ try {
   const base=process.env.BASE_URL || 'http://127.0.0.1:8844/';
   await page.goto(base);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
-  const files=await page.evaluate(async()=> (await (await caches.open('tasks-shell-v19')).keys()).map(r=>r.url));
+  const files=await page.evaluate(async()=> (await (await caches.open('tasks-shell-v20')).keys()).map(r=>r.url));
   assert(files.some(url=>url.includes('/board-ui.js')));
   assert(files.some(url=>url.includes('/board-model.js')));
   assert(!files.some(url=>url.includes('vault.json') || url.includes('api.github.com')));

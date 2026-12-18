@@ -102,6 +102,7 @@ export class VaultAccess {
     if (screen) document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     $('#security-section').hidden = !this.unlocked;
     $('#advanced-connection').hidden = !this.vaultMissing;
+    if (!screen) document.dispatchEvent(new Event('tasks-unlocked'));
   }
   showSetup(replace) {
     this.setupMode = replace ? 'replace' : 'setup';

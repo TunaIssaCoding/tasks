@@ -32,13 +32,18 @@ try {
   },password);
   await p.route('**/vault.json',r=>r.fulfill({json:vault}));
   await p.goto('about:blank');
-  await p.goto(base);
+  const draft = 'Read the fictional research note';
+  await p.goto(base+'#new?title='+encodeURIComponent(draft));
   async function unlock(){
     await p.fill('#unlock-password',password);
     await p.click('#unlock-submit');
     await p.waitForSelector('#more');
   }
   await unlock();
+  await p.getByRole('heading',{name:'Review reading draft'}).waitFor();
+  assert.equal(await p.locator('[name=actionText]').inputValue(),draft);
+  assert.deepEqual(doc.tasks.map(t=>t.id),[17]);
+  await p.getByRole('button',{name:'Close',exact:true}).click();
   await p.waitForSelector('.summary');
   await p.click('#more');
   await p.click('#app [data-tasks-settings]');

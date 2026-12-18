@@ -2,8 +2,13 @@
 (function () {
   'use strict';
 
-  var demo = !!(window.location && window.location.hash === '#demo');
-  var storagePrefix = demo ? 'tasks-demo:v3:' : '';
+  var initialHash = window.location && window.location.hash || '';
+  var boardMode = new URLSearchParams(window.location && window.location.search).get('board');
+  var demo = initialHash === '#demo';
+  var local = initialHash === '#local' || (/^#new(?:\?|$)/.test(initialHash) &&
+    (boardMode === 'local' || (boardMode !== 'vault' && load('tasks-local:v1:enabled', false) === true)));
+  var standalone = demo || local;
+  var storagePrefix = demo ? 'tasks-demo:v3:' : local ? 'tasks-local:v1:' : '';
   var CFG_KEY = 'tasks.cfg', DOC_KEY = 'tasks.doc', OLD_META_KEY = 'tasks.meta', UI_KEY = 'tasks.ui';
   CFG_KEY = storagePrefix + CFG_KEY;
   DOC_KEY = storagePrefix + DOC_KEY;
@@ -226,6 +231,17 @@
   }
   function persist(changed) {
     if (!active) return false;
+    if (local) {
+      try {
+        save(DOC_KEY, {doc: doc});
+        storageError = '';
+        setStatus('idle', 'Saved in this browser');
+        return true;
+      } catch (e) {
+        setStatus('err', 'Could not save in this browser');
+        return false;
+      }
+    }
     if (changed) {
       // touch() advances this record's version, even for Undo. The edit is
       // necessarily dirty, so avoid canonicalizing the entire board on a tap.
@@ -291,12 +307,19 @@
   function toSchema3(value) {
     return { schema: 3, tasks: value.tasks.map(toSchema3Task), updatedAt: value.updatedAt || 0 };
   }
-  // Treat a resolution and its timestamps as one decision. An independent
-  // collector edit must survive a completion, and vice versa. Competing changes
-  // to the same group still use the existing timestamp/device ordering.
+  // Lifecycle, scheduling/assignment, and the collector brief can change
+  // independently. Keep a delegation and its recheck together.
+  var planning = ['who', 'whoSince', 'when', 'whenManual', 'owner', 'section', 'sectionManual',
+    'trigger', 'triggerManual', 'hidden', 'hideUntil', 'hideUntilDate', 'kind'];
+  function plan(t) {
+    var result = {};
+    planning.forEach(function (key) { if (key in t) result[key] = t[key]; });
+    return result;
+  }
   function details(t) {
     var fields = publicTask(t);
     applyFlags(fields, {});
+    planning.forEach(function (key) { delete fields[key]; });
     delete fields.updatedAt;
     delete fields.deviceId;
     return fields;
@@ -305,7 +328,7 @@
     // Missing and false are the same decision, even when the collector fills
     // in defaults. Compare normalized flags but copy the original storage shape.
     return [!!t.done, t.doneAt || null, !!t.deleted,
-      !!t.obsolete || t.status === 'obsolete', t.obsoleteAt || null];
+      !!t.obsolete || t.status === 'obsolete', t.obsoleteAt || null, t.closureEvidence || null];
   }
   function chooseGroup(local, remote, base, winner, select) {
     var before = select(base);
@@ -318,9 +341,14 @@
     if (!base || local.createdAt !== remote.createdAt || base.createdAt !== local.createdAt)
       return clone(winner);
     var state = chooseGroup(local, remote, base, winner, decision);
+    var schedule = chooseGroup(local, remote, base, winner, plan);
     var content = chooseGroup(local, remote, base, winner, details);
     var result = clone(content);
     applyFlags(result, flags(state));
+    if (schedule !== content) {
+      planning.forEach(function (key) { delete result[key]; });
+      Object.assign(result, clone(plan(schedule)));
+    }
     result.updatedAt = winner.updatedAt;
     result.deviceId = winner.deviceId;
     return result;
@@ -466,6 +494,10 @@
     });
   }
   function sync(flushing) {
+    if (local) {
+      persist();
+      return Promise.resolve();
+    }
     if (demo) {
       setStatus('idle', 'Demo · not synced');
       return Promise.resolve();
@@ -625,8 +657,10 @@
     persist(t);
     render();
     if (syncing) again = true;
-    if (!demo && !storageError) setStatus('busy', navigator.onLine === false ? 'Offline · queued' : 'Saving…');
-    schedule();
+    if (!standalone) {
+      if (!storageError) setStatus('busy', navigator.onLine === false ? 'Offline · queued' : 'Saving…');
+      schedule();
+    }
   }
   function addTask(raw, recipient, requirements) {
     if (!active || closing) return;
@@ -714,8 +748,9 @@
       el.innerHTML = '';
     }, undo ? 6000 : 3000);
   }
-  // Only lifecycle fields belong to the board. Extraction and evidence stay with the collector.
-  var lifecycle = ['done', 'doneAt', 'deleted', 'obsolete', 'obsoleteAt'];
+  // Collector provenance stays untouched. An explicitly accepted closure has
+  // its own evidence, which travels with the lifecycle decision (or Undo).
+  var lifecycle = ['done', 'doneAt', 'deleted', 'obsolete', 'obsoleteAt', 'closureEvidence'];
   function flags(t) {
     var values = {};
     lifecycle.forEach(function (key) { if (key in t) values[key] = t[key]; });
@@ -732,10 +767,14 @@
     if (values.status === 'obsolete') t.status = values.status;
     else if (t.status === 'obsolete') delete t.status;
   }
-  function resolveTask(id, action) {
+  function resolveTask(id, action, proposal) {
     var t = byId(id);
     if (!active || closing || !t || !['done','obsolete','delete','restore'].includes(action)) return;
+    if (proposal && (t.updatedAt !== proposal.version || t.done || t.deleted || t.obsolete ||
+        t.status === 'obsolete' || !proposal.evidence.trim() || !['done','obsolete'].includes(action))) return;
     var prior = flags(t), created = t.createdAt;
+    if (proposal) t.closureEvidence = proposal.evidence.trim();
+    else delete t.closureEvidence;
     t.done = action === 'done';
     t.deleted = action === 'delete' || action === 'obsolete';
     if (t.done) t.doneAt = now(); else delete t.doneAt;
@@ -752,12 +791,33 @@
       applyFlags(current, prior);
       touch(current);
     });
+    return true;
+  }
+  function reschedule(id, action, date, name) {
+    var t = byId(id);
+    if (!active || closing || !t || t.done || t.deleted || t.obsolete || t.status === 'obsolete') return;
+    if (doc.schema === 3) {
+      t.when = date ? {kind:'date', date:date} : {kind:'next'};
+      t.whenManual = true;
+      if (action === 'waiting' && (!t.who || t.who.kind !== 'waiting' || t.who.name !== name)) {
+        t.who = {kind:'waiting', name:name};
+        t.whoSince = now();
+      }
+    } else {
+      t.hidden = !!date;
+      if (date) t.hideUntilDate = date; else delete t.hideUntilDate;
+      delete t.hideUntil;
+      t.section = 'followups';
+      t.sectionManual = true;
+      if (action === 'waiting') t.owner = 'waiting:' + name;
+    }
+    touch(t);
   }
   function renderShell() {
     if (board) board.destroy();
     board = window.mountBoard($('#app'), {
-      demo:demo, resolve:resolveTask, add:addTask, reset:resetDemo, sync:sync,
-      tasks:function () { return doc.tasks; }
+      demo:demo, local:local, resolve:resolveTask, reschedule:reschedule, add:addTask, reset:resetDemo, sync:sync,
+      task:byId, tasks:function () { return doc.tasks; }
     });
     refreshSyncTime();
   }
@@ -844,7 +904,7 @@
     updateDirty();
   }
   function prepare() {
-    if (demo) return Promise.resolve();
+    if (standalone) return Promise.resolve();
     if (prepared) return prepared;
     prepared = prepareCache().catch(function (error) {
       prepared = null;
@@ -887,7 +947,7 @@
 
   var wired = false;
   async function start(payload) {
-    if (demo) return startDemo();
+    if (standalone) return startStandalone();
     if (lockPromise) await lockPromise;
     if (active) throw new Error('Lock the current task session before opening another.');
     var epoch = ++generation;
@@ -950,7 +1010,7 @@
   }
 
   function lock() {
-    if (demo) { window.location.href = './'; return Promise.resolve(); }
+    if (standalone) { window.location.href = './?board=vault'; return Promise.resolve(); }
     if (lockPromise) return lockPromise;
     if (!active) {
       generation += 1;
@@ -1034,22 +1094,26 @@
     $('#app').inert = false;
   }
 
-  function startDemo() {
-    if (!demo || active) return;
+  function startStandalone() {
+    if (!standalone || active) return;
     var stored = load(DOC_KEY, null);
-    doc = stored && stored.doc ? validateDoc(stored.doc) : validateDoc(window.TasksDemoFixtures());
+    doc = stored && stored.doc ? validateDoc(stored.doc) :
+      demo ? validateDoc(window.TasksDemoFixtures()) : {schema:3, tasks:[], updatedAt:0};
     meta = freshMeta();
-    meta.base = clone(doc);
+    if (demo) meta.base = clone(doc);
     legacy = {};
     ui = freshUi();
     active = true;
-    cfg.repo = 'demo/fictional'; cfg.path = 'tasks.json'; cfg.branch = 'local';
-    try { save(CFG_KEY, { deviceId: cfg.deviceId }); } catch (ignore) {}
+    if (demo) { cfg.repo = 'demo/fictional'; cfg.path = 'tasks.json'; cfg.branch = 'local'; }
+    try {
+      if (local) save('tasks-local:v1:enabled', true);
+      save(CFG_KEY, { deviceId: cfg.deviceId });
+    } catch (ignore) {}
     document.body.className = document.body.className.replace(/\s*auth-blocked/g, '');
     $('#lock-screen').hidden = true;
     $('#setup-screen').hidden = true;
     $('#app').inert = false;
-    renderShell(); render(); persist(); sync();
+    renderShell(); render(); sync();
   }
   function resetDemo() {
     var previous = clone(doc);
@@ -1063,7 +1127,7 @@
       persist(); render();
     });
   }
-  window.TasksApp = { prepare: prepare, start: start, lock: lock, demo: demo, startDemo: startDemo };
+  window.TasksApp = { prepare: prepare, start: start, lock: lock, demo: demo, local: local, startStandalone: startStandalone };
   window.__tasks = {
     sync: sync,
     state: function () {

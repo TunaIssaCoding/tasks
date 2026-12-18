@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import model from '../board-model.js';
 
-const {describe, compare} = model;
+const {describe, compare, readingDraft, captureReadiness} = model;
 const now = +new Date(2026, 11, 8, 12);
 const hour = 3600000;
 const task = {id: 5, title: 'Prepare the rollout brief', createdAt: now - hour, who: {kind: 'me'}};
@@ -124,6 +124,33 @@ test('a partner recheck becomes my follow-up on its local day, never a made-up d
   assert.equal(onDay.owner, 'Mira');
   assert.equal(onDay.followUp, true);
   assert.equal(view(t, now + 72 * hour).group, 'stale');
+});
+
+test('a real deadline surfaces even when a promise is deferred or delegated', () => {
+  const fields = {when:{kind:'date',date:'2026-12-10'},dueDate:'2026-12-08'};
+  assert.equal(view(fields).group, 'urgent');
+  const delegated = view({...fields,who:{kind:'waiting',name:'Mira'}});
+  assert.equal(delegated.group, 'urgent');
+  assert.equal(delegated.when, 'Recheck 10 Dec · Due today');
+  assert.equal(view({...fields,dueDate:''}).group, 'scheduled');
+});
+
+test('reading handoff accepts only a bounded draft and never imports extra fields', () => {
+  const heading = 'Café notes & citations';
+  const link = 'https://example.com/paper?q=one&view=public';
+  assert.deepEqual(readingDraft('#new?title='+encodeURIComponent(heading)+'&source='+encodeURIComponent(link)),
+    {title:heading,source:link});
+  for (const hash of ['#demo', '#newer', '#new?title=%A0', '#new?title=one&title=two', '#new?title=article&quote=private']) {
+    assert.equal(readingDraft(hash), null);
+  }
+  for (const source of ['javascript:alert(1)', 'https://password@example.com', 'http://127.0.0.1/x', 'http://files.internal/x']) {
+    assert.deepEqual(readingDraft('#new?title=article&source='+encodeURIComponent(source)), {title:'article',source:''});
+  }
+});
+
+test('capture readiness requires an action but does not require an invented recipient', () => {
+  assert.match(captureReadiness('  ', 'Studio', 'Dates'), /Name the action/);
+  assert.match(captureReadiness('Review the plan', '', ''), /^Ready to save/);
 });
 
 test('a chase names the teammate exactly once, including for short and non-Latin names', () => {

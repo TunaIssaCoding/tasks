@@ -19,12 +19,17 @@ Open [Tasks](https://tunaissacoding.github.io/tasks/) or try the [fictional demo
 
 - **My move** shows work you can act on. Genuine deadlines that are due or late come first. Open a task for its full instructions, working links, owner and intended recipient. If you need to chase someone, the action names them and the brief distinguishes their ownership of the deliverable.
 - **Open 48h+** is a persistent reminder on the board. The browser tab counts these items. The clock starts at first logging and survives edits. If only a date is available, two local calendar days are used. The board updates at the boundary and checks again on return. It sends no push alerts.
+- **Review 48h+ promises** takes you through one promise at a time. Keep leaves the promise as-is and moves to the next one in this review. You can also defer to a date, record who is responsible while you wait, or mark the promise obsolete. Deferring or waiting does not remove a deadline; it still appears in My move when due or overdue.
 - Long queues show three stale items at a time initially, with new arrivals at the threshold first after explicit deadlines. Switch to oldest first or expand the list. Large queues separate follow-ups so older promises cannot bury fresh work.
 - **Waiting** holds other people's work. A dated partner check returns to My move on that day. **Later** holds scheduled work, triggers, deferred tasks and ideas. A wake date never becomes an invented deadline.
 - Check a circle to complete a task. Open its brief to mark an unnecessary promise obsolete or delete a mistaken capture. Each decision offers Undo. **History** keeps the outcomes separate and lets you restore a task, including deleted entries under Show deleted tasks. Deletion is a sync tombstone, not erasure from repository history.
-- **+** captures a new task. Existing tasks are read-only apart from lifecycle actions. Search spans all lists and uses the displayed information. Deleted records stay hidden until explicitly shown. Use / for search, J and K to move, Enter to open and Escape to close.
+- **+** captures a new task. Name the action and add a recipient or delivery requirements if they matter. Search spans all lists and uses the displayed information. Deleted records stay hidden until explicitly shown. Use / for search, J and K to move, Enter to open and Escape to close.
 
-The demo runs locally in a separate storage namespace. Reset it from the board menu. The menu also contains sync status, settings and, on the private board, Lock.
+The demo runs locally in separate storage. Reset it from the board menu. `#local` opens an empty personal board on first use; it does not connect to GitHub or sync. Its data is not encrypted by Tasks, and clearing site data removes it. The menu also contains sync status, settings and, on the vault board, Lock.
+
+Reading Terminal can open `#new?title=…&source=…` to offer a draft with a public article title and optional public HTTP(S) link. Review and edit the action before choosing Save task. No task is created by opening the link, and the draft does not carry reading notes or quotes.
+
+Choose **Propose closure** in a task to record what confirms that it is completed or no longer needed. Review the outcome and evidence, then accept or cancel. Only accepting changes the task; it stores the evidence in History but sends no message. The board does not verify the evidence independently.
 
 ## Collection and sync
 
