@@ -126,6 +126,13 @@
         labels.follow = 'Follow up';
         if (keys.includes('ready')) keys.splice(keys.indexOf('ready')+1,0,'follow');
       }
+      if (!terms.length && tab === 'mine' && staleCount >= 3) {
+        const triageItems = [...groups.urgent.filter(r=>r.stale), ...groups.stale, ...(groups.follow||[])];
+        const first = triageItems[0];
+        if (first) {
+          html += `<details class="triage-bar"><summary><span>${staleCount} tasks open 48h+ · review when ready</span></summary><div class="triage-body" data-id="${first.id}"><p class="triage-title">${esc(first.title)}</p><p class="triage-meta">${esc(first.owner)}${first.when ? ' · ' + esc(first.when) : ''}</p><div class="triage-actions"><button data-do="done">Mark done</button><button data-do="obsolete">Mark obsolete</button><button data-do="open">Open details</button></div></div></details>`;
+        }
+      }
       for (const k of keys) {
         if (k === 'deleted' && !showDeleted) continue;
         const matches = groups[k].filter(r=>terms.every(t=>r.search.includes(t)));
